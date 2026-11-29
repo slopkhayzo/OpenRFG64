@@ -1084,17 +1084,26 @@ static void wcmm_process_loaded()
         }
         // Locked maps (and, in a challenge, maps without one) are stepped over. Original bug (fixed below): with no
         // left/right a locked current map looped forever.
-        // Deviation (OpenRFG): without a direction it steps right, and gives up after visiting every map.
-        const bool step_right = right || !left;
-        int map_tries = 0;
-        do
+        // Deviation (OpenRFG): without a direction it steps right only while the map cannot be had, and gives up after
+        // visiting every map. (Stepping right without a direction on every frame the row was selected, the maps went by
+        // one a frame while the mouse rested on the row: no map could be picked.)
+        const auto unavailable = []() {
+            return wrecking_crew_is_map_locked(Wrecking_crew_options.map_index) ||
+                   (Wrecking_crew_options.current_challenge_id != -1 && wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index) == -1);
+        };
+        if (left || right || unavailable())
         {
+            const bool step_right = right || !left;
+            int map_tries = 0;
             do
             {
-                int_process(&Wrecking_crew_options.map_index, 0, num_maps - 1, left, step_right);
-                map_tries++;
-            } while (wrecking_crew_is_map_locked(Wrecking_crew_options.map_index) && map_tries <= num_maps * 2);
-        } while (Wrecking_crew_options.current_challenge_id != -1 && wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index) == -1 && map_tries <= num_maps * 2);
+                do
+                {
+                    int_process(&Wrecking_crew_options.map_index, 0, num_maps - 1, left, step_right);
+                    map_tries++;
+                } while (wrecking_crew_is_map_locked(Wrecking_crew_options.map_index) && map_tries <= num_maps * 2);
+            } while (Wrecking_crew_options.current_challenge_id != -1 && wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index) == -1 && map_tries <= num_maps * 2);
+        }
         if (status == ST_UNLOADED || left || right)
         {
             ui_request_image(wrecking_crew_get_map_image_name(Wrecking_crew_options.map_index));
