@@ -294,16 +294,23 @@ static bool get_retreat_dir_internal(vector& dir, vector& end_pos, const nav_cel
     const float min_dist_sqrd = min_dist * min_dist;
     int best = -1;
     float best_dist_sqrd = -1.0f;
+    float best_score = -1.0f;
     nav_cell* best_cell = nullptr;
     for (int i = 0; i < 7; i++)
     {
         nav_cell* cell;
         const float dist_sqrd = get_retreat_dir_dist_sq(start_nav_cell, start_point, directions[i], max_dist, &cell);
-        if (min_dist_sqrd <= dist_sqrd && (best == -1 || best_dist_sqrd < dist_sqrd))
+        // Deviation (OpenRFG): rfg.exe's weights are all 1 (see above), so a sideways direction a little longer beat
+        // straight away from the enemy. Here a direction counts its length times 1 - proportion / 2: the desired one
+        // whole, the 75 degree ones half.
+        const float weight = i == 0 ? 1.0f : 1.0f - Retreat_test_angle_proportions[(i - 1) / 2] * 0.5f;
+        const float score = dist_sqrd * weight * weight;
+        if (min_dist_sqrd <= dist_sqrd && (best == -1 || best_score < score))
         {
             best_cell = cell;
             best = i;
             best_dist_sqrd = dist_sqrd;
+            best_score = score;
         }
     }
     if (best == -1)

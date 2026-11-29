@@ -9,6 +9,12 @@
 
 #include "volition/vlib/code/memory/object_pool.h"
 #include "volition/vlib/code/util/varray.h"
+#include "volition/rfg/code/spawn/ambient_spawn_manager.h" // OpenRFG: OPENRFG_NPC_POOL_SIZE
+
+// OpenRFG: the queued limiters hold one request per npc. rfg.exe's 100 matched its npc pool; with x64's larger pool a
+// full queue dropped new requests silently, and while it stayed full those npcs were never granted (a driver whose
+// drive action ended never replanned and sat in the road).
+static const int OPENRFG_AI_QUEUED_REQUESTS = OPENRFG_NPC_POOL_SIZE;
 
 class npc;
 
@@ -106,7 +112,13 @@ private:
     const int granted_requests_per_frame; // 0x04
     const int request_expire_frames; // 0x08
     int granted_requests_this_frame; // 0x0C
-    object_pool<ai_queued_request,100,N> request_pool; // 0x10
+    object_pool<ai_queued_request,OPENRFG_AI_QUEUED_REQUESTS,N> request_pool; // 0x10
+
+public:
+    // OpenRFG diagnostics: the npc's place in the queue (highest priority first), or -1 if it has no request.
+    int openrfg_queue_pos(const npc* np);
+    int openrfg_queue_count() const;
+    const char* openrfg_name; // OpenRFG
 };
 
 extern per_frame_rate_limiter Ai_notice_humans_rate_limiter; // 0x01641600

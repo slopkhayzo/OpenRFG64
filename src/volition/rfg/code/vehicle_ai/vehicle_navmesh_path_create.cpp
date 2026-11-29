@@ -573,8 +573,11 @@ navmesh_lane_spline_node* vehicle_get_navmesh_path_internal(const pf_calc_params
     navmesh_lane_spline_node* ls_path = create_cubic_bezier_path(num_control_points, control_points);
     while (node != NULL)
     {
-        // Original bug kept: reads through a null last node if the spline part made no path.
+        // Original bug (fixed below): read through a null last node if the spline part made no path.
         navmesh_lane_spline_node* last = ls_path != NULL ? ls_path->prev : NULL;
+        if (last == NULL) {
+            break; // Deviation (OpenRFG): nothing to append to.
+        }
         const vector& last_knot = last->lane.knots.to_pointer()[1];
         if (vec_dist(last_knot, node->pos) > MIN_POINT_DIST_SQ)
         {

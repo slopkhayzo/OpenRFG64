@@ -1,5 +1,6 @@
 #include "rtcore.h"
 
+#include <cstddef>
 #include <dxgi1_6.h>
 #include <d3d12.h>
 
@@ -22,6 +23,7 @@
 #include "light_shadow_cs.h"  // g_light_shadow_cs (dxc, cs_6_5)
 #include "reflect_trace_cs.h"  // g_reflect_trace_cs (dxc, cs_6_5)
 #include "refl_temporal_cs.h"  // g_refl_temporal_cs (dxc, cs_6_0)
+#include "refl_filter_cs.h"    // g_refl_filter_cs (dxc, cs_6_0)
 #include "cache_update_cs.h"   // g_cache_update_cs (dxc, cs_6_5)
 #include "cache_resolve_cs.h"  // g_cache_resolve_cs (dxc, cs_6_5)
 #include "sky_update_cs.h"     // g_sky_update_cs (dxc, cs_6_5)
@@ -32,6 +34,7 @@
 #include "glass_light_cs.h"    // g_glass_light_cs (dxc, cs_6_5)
 #include "glass_filter_cs.h"   // g_glass_filter_cs (dxc, cs_6_5)
 #include "sun_tint_cs.h"       // g_sun_tint_cs (dxc, cs_6_5)
+#include "view_tint_cs.h"      // g_view_tint_cs (dxc, cs_6_5)
 #include "fog_inject_cs.h"     // g_fog_inject_cs (dxc, cs_6_5)
 #include "fog_integrate_cs.h"  // g_fog_integrate_cs (dxc, cs_6_5)
 #include "fog_apply_cs.h"      // g_fog_apply_cs (dxc, cs_6_5)
@@ -68,6 +71,69 @@ void logf(const char* fmt, ...) {
     vsnprintf(line, sizeof(line), fmt, args);
     va_end(args);
     if (g_p && g_p->log) g_p->log(line);
+}
+
+// OpenRFG64: the radiance cache's lighting epoch. The cache keeps the game's lit colour of surfaces it saw, and a cell off
+// screen kept it for half a minute: crossing from one sector to the next (each has its own sun, ambient and fog, Parker's
+// red, Dust's grey) the rays' bounce light stayed the old sector's. When the game's ambient, back ambient, sun or fog
+// colour has moved more than kEpochChange (of its size) from the colours at the last epoch, a new epoch starts at this
+// frame; cells not updated since count as empty for the rays (radiance_cache.hlsli), which then light the hit with the
+// game's lighting of now, and a cell seen again leaves the old light at once (cache_resolve.hlsl). The GI constants carry
+// it in world.w (frame + 1, 0 with the cache off).
+// The colours compared are a running average (kSmooth of each new frame's): the game's ambient flips between two values
+// from one frame to the next (0.139 and 0.091 in Dust), and a lightning flash lasts a few frames; compared raw, both
+// started thousands of epochs a run (one every few frames), and the cache never kept off-screen light.
+uint64_t light_epoch(const float* ambient, const float* back, const float* sun, const float* fog, uint64_t frame) {
+    constexpr float kEpochChange = 0.25f;
+    constexpr float kSmooth = 0.05f;
+    static float ref[4][3];
+    static float avg[4][3];
+    static bool have = false;
+    static uint64_t epoch = 0;
+    static uint64_t count = 0;
+    static uint64_t last_frame = ~0ull;
+    const float* now[4] = {ambient, back, sun, fog};
+    for (const float* v : now)
+        for (int c = 0; c < 3; ++c)
+            if (!std::isfinite(v[c])) return epoch;
+    if (!have) {
+        for (int i = 0; i < 4; ++i)
+            for (int c = 0; c < 3; ++c) ref[i][c] = avg[i][c] = now[i][c];
+        have = true;
+        last_frame = frame;
+        return epoch;
+    }
+    if (frame == last_frame) return epoch;  // GI and reflections both ask each frame: one step of the average a frame
+    last_frame = frame;
+    for (int i = 0; i < 4; ++i)
+        for (int c = 0; c < 3; ++c) avg[i][c] += (now[i][c] - avg[i][c]) * kSmooth;
+    float worst = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        float diff = 0.0f, size = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            diff += std::fabs(avg[i][c] - ref[i][c]);
+            size += std::fabs(ref[i][c]);
+        }
+        const float change = diff / (size > 0.02f ? size : 0.02f);
+        if (change > worst) worst = change;
+    }
+    if (worst <= kEpochChange) return epoch;
+    for (int i = 0; i < 4; ++i)
+        for (int c = 0; c < 3; ++c) ref[i][c] = avg[i][c];
+    epoch = frame;
+    if (++count <= 20 || count % 100 == 0)
+        logf("radiance cache: the game's lighting moved %.0f%% (ambient %.3f %.3f %.3f, sun %.3f %.3f %.3f, fog %.3f %.3f "
+                 "%.3f): the cells not seen since frame %llu are dropped for the rays (epoch %llu)",
+                 worst * 100.0f, avg[0][0], avg[0][1], avg[0][2], avg[2][0], avg[2][1], avg[2][2], avg[3][0], avg[3][1],
+                 avg[3][2], static_cast<unsigned long long>(frame), static_cast<unsigned long long>(count));
+    return epoch;
+}
+
+// The frames since the epoch as the shaders take it (world.w - 1, exact in a float up to 2^24): a cell last updated at
+// frame f is of this lighting when shadow.w - f <= the age (wrap-safe in uint); no epoch yet, or a long one, keeps all.
+uint32_t epoch_age(uint64_t epoch, uint64_t frame) {
+    const uint64_t age = frame - epoch;
+    return age < 0xFFFFFFu ? uint32_t(age) : 0xFFFFFFu;
 }
 
 int fail(const char* what, HRESULT hr) {
@@ -273,6 +339,8 @@ ID3D12RootSignature* make_root_signature(ID3D12Device* dev, const D3D12_ROOT_SIG
     ID3D12RootSignature* rs = nullptr;
     if (SUCCEEDED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err)))
         dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs));
+    else if (err)  // OpenRFG64: say why (over 64 DWORDs, overlapping ranges) instead of a bare "root signatures failed"
+        logf("root signature: %.*s", int(err->GetBufferSize()), static_cast<const char*>(err->GetBufferPointer()));
     release(blob);
     release(err);
     return rs;
@@ -302,8 +370,10 @@ struct FrameSet {
     ID3D12Resource* glass_raw = nullptr;  // ours: its traced light before the filter (glass_light.hlsl, RGBA32F)
     ID3D12Resource* glass_prev = nullptr;  // ours: glass_raw as the previous frame left it (the history it reprojects)
     ID3D12Resource* glass_refl = nullptr;  // the plugin's: what the clear glass reflects (glass_light.hlsl; null: none)
+    ID3D12Resource* glass_refl_raw = nullptr;  // ours: that before glass_filter.hlsl's blur (RGBA32F)
     ID3D12Resource* glass_fog = nullptr;   // the plugin's: the fog in front of the clear glass (fog_apply.hlsl; null: none)
     ID3D12Resource* sun_tint = nullptr;    // the plugin's: the sun through clear glass (sun_tint.hlsl; null: none)
+    ID3D12Resource* view_tint = nullptr;   // OpenRFG64: the plugin's: what is seen through clear glass (view_tint.hlsl; null: none)
     ID3D12Resource* fog = nullptr;        // the plugin's: the volumetric fog in front of each pixel (null: none)
     ID3D12Resource* fog_vis[2] = {};      // ours: the froxels' sun and sky visibility over frames (fog_inject.hlsl), ping-pong
     ID3D12Resource* fog_ratio = nullptr;  // ours: the fog's light along each column of froxels (fog_integrate.hlsl)
@@ -325,6 +395,9 @@ struct CompareConstants {
     float reproject[16];  // render-offset space now -> the previous frame's clip space (row-vector)
     float prev[4];        // the previous frame's P22, P32, depth range end; the history's length in frames
 };
+// OpenRFG64: what the traced passes (depth_compare.hlsl, sun_shadow.hlsl) read of it, up to `shadow`, as their root
+// constants: all of it (56) left no room under D3D12's 64-DWORD root signature for the materials' bindings (compareRs)
+constexpr UINT kCompareTracedDwords = UINT(offsetof(CompareConstants, reproject) / 4);
 
 // The GI passes' constant buffer (shaders/gi_*.hlsl, cbuffer Frame): the frame's constants, then the game's lighting.
 struct GiConstants {
@@ -339,7 +412,8 @@ struct GiConstants {
     float fog2[4];       // x: the scattering's anisotropy (Fog.Anisotropy); y, z: the grid's near and far depth; w: slices
     float fog3[4];       // x, y: froxels across the screen; z: 1 when the previous frame's grid is there; w: frames averaged
     float glass[4];      // the clear glass's reflections: x its reflectance at normal incidence; y 1 when they are on
-    float probe[4];      // xy: where the probe aims, fractions of the screen (Test.ProbePixel)
+    float probe[4];      // xy: where the probe aims, fractions of the screen (Test.ProbePixel); OpenRFG64: z the indoor
+                         // dust's extinction per metre (Fog.IndoorDust, 0 none), w its brightness (Fog.IndoorDustLight)
     float terrain[4];    // rgb: the albedo of a surface whose material is not known, the terrain (GI.TerrainAlbedo); w:
                          // GI.Clamp
     // DLSS (dlss.h) upscaling: xy the render size the GI's rays and Ray Reconstruction's guides run at (0: the frame's),
@@ -399,7 +473,7 @@ float halton(uint32_t i, uint32_t base) {
 //   200..205      its finalize pass:         rr_out SRV, depth SRV x4, irradiance UAV
 //   206..211      the glass's light:         as GI's trace (depth, the lit colour, previous depth), glass_prev (t3), depth,
 //                                            glass_raw UAV
-//   212..217      its filter:                depth SRV x3, glass_raw SRV (t3), depth SRV, the glass UAV
+//   212..217      its filter:                depth SRV x3, glass_raw SRV (t3), glass_refl_raw SRV (t4), the glass UAV
 //   218+6w..      the fog's froxels:         depth, depth, previous depth, fog_vis[1-w] SRV (t3), depth; fog_vis[w] UAV
 //   230+6w..      their integration:         depth, depth, previous depth, fog_vis[w] SRV (t3), depth; fog_ratio UAV
 //   242..247      the fog per pixel:         depth, depth, previous depth, fog_ratio SRV (t3), glass_raw SRV (t4: the
@@ -407,13 +481,15 @@ float halton(uint32_t i, uint32_t base) {
 //   248           what the clear glass reflects: its UAV (u7)
 //   249           the sun through clear glass: its UAV (u7, sun_tint.hlsl)
 //   250           the fog in front of the clear glass: its UAV (u7, fog_apply.hlsl; a null view without it)
-//   251..         the materials' textures (scene.h, kMaxTextures: t0.. in space2), null until each arrives
+//   251           what the clear glass reflects before its blur: glass_refl_raw's UAV (u7, glass_light.hlsl)
+//   252           OpenRFG64: what is seen through clear glass: its UAV (u7, view_tint.hlsl)
+//   253..         the materials' textures (scene.h, kMaxTextures: t0.. in space2), null until each arrives
 constexpr UINT kTableCompare = 0, kTableTrace = 3, kTableTemporal = 6, kTableFilter = 16, kGeoPages = 24, kMaxGeoPages = 64,
                kTableGiTrace = 88, kTableGiTemporal = 94, kTableGiFilter = 106, kTableLights = 118, kTableReflTrace = 135,
                kTableReflTemporal = 141, kTableReflFilter = 153, kTableGiAtrous = 165, kTableRrGuides = 195,
                kTableRrFinalize = 200, kTableGlass = 206, kTableGlassFilter = 212, kTableFogInject = 218,
                kTableFogIntegrate = 230, kTableFogApply = 242, kTableGlassRefl = 248, kTableSunTint = 249, kTableGlassFog = 250,
-               kTableTextures = 251,
+               kTableGlassReflRaw = 251, kTableViewTint = 252, kTableTextures = 253,
                kDescriptors = kTableTextures + rfgrt_scene::kMaxTextures;
 
 // The game's projection (rl_camera::m_projection_transform): row-vector (P23 = 1, P32 at [14]) or column-vector
@@ -524,7 +600,12 @@ int run(const RunParams& p) {
     D3D12_DESCRIPTOR_RANGE compareRanges[3] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0},
                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 1},
                                                {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2, 0, 2}};
-    D3D12_ROOT_PARAMETER compareParams[5]{};
+    // OpenRFG64: and the materials, for the shadows through alpha-tested materials' holes (materials.hlsli; flags 128):
+    // the geometry pool's pages (t0.. space1, a table), the material slots (root SRV t7), their textures (t0.. space2, a
+    // table) and s1 (linear, wrapping); depth compare leaves them unset
+    D3D12_DESCRIPTOR_RANGE comparePageRange = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kMaxGeoPages, 0, 1, 0};
+    D3D12_DESCRIPTOR_RANGE compareTextureRange = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, rfgrt_scene::kMaxTextures, 0, 2, 0};
+    D3D12_ROOT_PARAMETER compareParams[8]{};
     compareParams[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     compareParams[0].DescriptorTable = {3, compareRanges};
     compareParams[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -532,10 +613,22 @@ int run(const RunParams& p) {
     compareParams[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
     compareParams[2].Descriptor = {1, 0};
     compareParams[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    compareParams[3].Constants = {0, 0, sizeof(CompareConstants) / 4};
+    compareParams[3].Constants = {0, 0, kCompareTracedDwords};
     compareParams[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     compareParams[4].Descriptor = {3, 0};
-    ID3D12RootSignature* compareRs = make_root_signature(dev, {5, compareParams, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE});
+    compareParams[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    compareParams[5].DescriptorTable = {1, &comparePageRange};
+    compareParams[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    compareParams[6].Descriptor = {7, 0};
+    compareParams[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    compareParams[7].DescriptorTable = {1, &compareTextureRange};
+    D3D12_STATIC_SAMPLER_DESC compareSampler{};
+    compareSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    compareSampler.AddressU = compareSampler.AddressV = compareSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    compareSampler.MaxLOD = D3D12_FLOAT32_MAX;
+    compareSampler.ShaderRegister = 1;
+    compareSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    ID3D12RootSignature* compareRs = make_root_signature(dev, {8, compareParams, 1, &compareSampler, D3D12_ROOT_SIGNATURE_FLAG_NONE});
     // The sun shadow's filter: visibility, depth and the game's ClbTexture (t0-t2) and result (u0) in the table,
     // counters (root UAV u1), constants (b0).
     D3D12_DESCRIPTOR_RANGE filterRanges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0},
@@ -570,6 +663,7 @@ int run(const RunParams& p) {
     ID3D12PipelineState* glassPso = nullptr;  // the glass's light (glass_light.hlsl), with the GI root signature
     ID3D12PipelineState* glassFilterPso = nullptr;  // and its filter (glass_filter.hlsl)
     ID3D12PipelineState* sunTintPso = nullptr;  // the sun through clear glass (sun_tint.hlsl, GI.WindowTint), the GI root signature
+    ID3D12PipelineState* viewTintPso = nullptr;  // OpenRFG64: what is seen through clear glass (view_tint.hlsl, GI.GlassTint)
     // the volumetric fog (fog_inject.hlsl, fog_integrate.hlsl, fog_apply.hlsl), with the GI root signature
     ID3D12PipelineState *fogInjectPso = nullptr, *fogIntegratePso = nullptr, *fogApplyPso = nullptr;
     // The world radiance cache (shaders/radiance_cache.hlsli): keys, this frame's sums, values; kCacheSlots each.
@@ -609,6 +703,7 @@ int run(const RunParams& p) {
     uint8_t* emitterCbCpu = nullptr;
     ID3D12PipelineState* reflTracePso = nullptr;
     ID3D12PipelineState* reflTemporalPso = nullptr;  // OpenRFG64: their own temporal pass (refl_temporal.hlsl)
+    ID3D12PipelineState* reflFilterPso = nullptr;    // OpenRFG64: and filter, blurring with distance (refl_filter.hlsl)
     ID3D12Resource* reflCb = nullptr;  // upload: kRing x 512 bytes of GiConstants (the reflections')
     uint8_t* reflCbCpu = nullptr;
     ID3D12RootSignature* lightRs = nullptr;
@@ -716,6 +811,14 @@ int run(const RunParams& p) {
                                                                  "shaders' t20)"
                                                                : "untinted (no pipeline)");
             }
+            if (b->glass_tint > 0.0f) {
+                pd.CS = {g_view_tint_cs, sizeof(g_view_tint_cs)};
+                if (FAILED(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&viewTintPso)))) viewTintPso = nullptr;
+                logf("glass: what is seen through clear glass %s (GI.GlassTint %.2f)",
+                     viewTintPso ? "takes the colour of each pane the view ray crosses (the plugin multiplies the lit scene by it)"
+                                 : "keeps its colour (no pipeline)",
+                     double(b->glass_tint));
+            }
             if (glassPso && b->refl_glass)
                 logf("glass: the clear glass reflects (Reflections.Glass): a mirror ray off it, weighted by Schlick's Fresnel term "
                      "from %.3f at normal incidence (Reflections.GlassReflectance), faded by the game's fog, or with the "
@@ -744,7 +847,14 @@ int run(const RunParams& p) {
                         logf("fog: in front of the clear glass too, when the plugin gives it a texture (Fog.Glass): at the "
                              "glass's depth, the patched glass shader's t21, over the glass and what it reflects in place of the "
                              "game's fog");
+                if (b->fog_sky_haze)
+                    logf("fog: the sky and the landmark layer fogged as the terrain at the far plane (Fog.SkyHaze), in the GI's "
+                         "sky too");
                 if (b->fog_density != 1.0f) logf("fog: its density %g times the game's (Test.FogDensity)", b->fog_density);
+                if (b->fog_dust > 0.0f)
+                    logf("fog: indoor dust (Fog.IndoorDust) %.1f%% of the light taken over 10 m where the sky is hidden, "
+                         "lit by the sun (light shafts) and the sky, brightness %g (Fog.IndoorDustLight)",
+                         (1.0 - std::exp(-10.0 * double(b->fog_dust))) * 100.0, b->fog_dust_light);
                 }
             }
             // The world radiance cache: made with the GI root signature whatever GI.Cache says (its root UAVs are then
@@ -768,7 +878,8 @@ int run(const RunParams& p) {
             if (FAILED(hr = dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&skyResolvePso)))) return fail("sky resolve pipeline", hr);
             skyAccum = make_buffer(dev, D3D12_HEAP_TYPE_DEFAULT, uint64_t(kSkyTexels) * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            skyValue = make_buffer(dev, D3D12_HEAP_TYPE_DEFAULT, uint64_t(kSkyTexels + 1) * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            // the map, its mean, what was learnt of each direction, the learnt sky over the dome's (sky_resolve.hlsl)
+            skyValue = make_buffer(dev, D3D12_HEAP_TYPE_DEFAULT, uint64_t(kSkyTexels * 2 + 2) * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (!skyAccum || !skyValue) return fail("the sky map", E_OUTOFMEMORY);
             skyOn = b->gi_sky_drawn > 0.0f;
@@ -821,14 +932,17 @@ int run(const RunParams& p) {
                 pd.CS = {g_refl_temporal_cs, sizeof(g_refl_temporal_cs)};
                 if (FAILED(hr = dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&reflTemporalPso))))
                     return fail("reflection temporal pipeline", hr);
+                pd.CS = {g_refl_filter_cs, sizeof(g_refl_filter_cs)};
+                if (FAILED(hr = dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&reflFilterPso))))
+                    return fail("reflection filter pipeline", hr);
                 reflCb = make_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, uint64_t(kRing) * 512, D3D12_RESOURCE_FLAG_NONE,
                                      D3D12_RESOURCE_STATE_GENERIC_READ);
                 D3D12_RANGE rnone{0, 0};
                 if (!reflCb || FAILED(reflCb->Map(0, &rnone, reinterpret_cast<void**>(&reflCbCpu))))
                     return fail("reflection constants", E_OUTOFMEMORY);
                 logf("reflections: one ray a pixel and frame out to %.0f m over a lobe of exponent %.0f, averaged over up to %d "
-                     "frames, filter radius %d",
-                     b->refl_length, b->refl_gloss, b->refl_history, b->refl_filter_radius);
+                     "frames, filter radius %d, blurred the most for what is %.0f m away and beyond (0: no blur with distance)",
+                     b->refl_length, b->refl_gloss, b->refl_history, b->refl_filter_radius, b->refl_blur_distance);
             }
             logf("global illumination: %d rays a pixel and frame out to %.0f m, albedo %.2f where they hit, averaged over up to %d "
                  "frames, filter radius %d",
@@ -1013,6 +1127,9 @@ int run(const RunParams& p) {
     float lastStateView[16] = {}, lastStateProj[16] = {}, lastProj[16] = {};
     ULONGLONG lastLog = GetTickCount64();
     uint64_t torn = 0, skippedNoSet = 0;
+    bool pausedNow = false;      // OpenRFG64: the game paused (Block::game_paused): frames answered without passes
+    bool pausedVanilla = false;  // OpenRFG64: that pause was F11's vanilla view (game_paused 2): the histories go after it
+    uint64_t pausedFrames = 0;
     bool lost = false;
     while (!b->stop && peer_alive(p)) {
         if (b->test_remove_device == 1 && dev5) {
@@ -1080,8 +1197,10 @@ int run(const RunParams& p) {
                 release(set.glass_raw);
                 release(set.glass_prev);
                 release(set.glass_refl);
+                release(set.glass_refl_raw);
                 release(set.glass_fog);
                 release(set.sun_tint);
+                release(set.view_tint);
                 release(set.fog);
                 release(set.fog_vis[0]);
                 release(set.fog_vis[1]);
@@ -1120,6 +1239,11 @@ int run(const RunParams& p) {
                     if (SUCCEEDED(hr) && sunTintPso)
                         hr = dev->OpenSharedHandle(to_handle(b->sun_tint_handle), IID_PPV_ARGS(&set.sun_tint));
                     CloseHandle(to_handle(b->sun_tint_handle));
+                }
+                if (b->view_tint_handle) {
+                    if (SUCCEEDED(hr) && viewTintPso)
+                        hr = dev->OpenSharedHandle(to_handle(b->view_tint_handle), IID_PPV_ARGS(&set.view_tint));
+                    CloseHandle(to_handle(b->view_tint_handle));
                 }
                 if (b->fog_handle) {
                     if (SUCCEEDED(hr) && fogApplyPso) hr = dev->OpenSharedHandle(to_handle(b->fog_handle), IID_PPV_ARGS(&set.fog));
@@ -1191,6 +1315,9 @@ int run(const RunParams& p) {
                                                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
                                                                          IID_PPV_ARGS(&set.glass_prev))))
                                 return fail("the glass's history texture", hr);
+                            if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                                         nullptr, IID_PPV_ARGS(&set.glass_refl_raw))))
+                                return fail("the glass reflection's texture", hr);
                             td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         }
                         if (rrOn) {  // Ray Reconstruction's guides and output
@@ -1225,11 +1352,17 @@ int run(const RunParams& p) {
                             vd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                             vd.SampleDesc.Count = 1;
                             vd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+                            // OpenRFG64: fog_vis twice as deep: the froxels' light (slices 0..63), then their near-roof
+                            // share (64..127: the indoor dust's gate, fog_inject.hlsl); the descriptor tables had no room
+                            // for a texture of its own
+                            vd.DepthOrArraySize = UINT16(2 * kFogSlices);
                             for (auto& t : set.fog_vis)
                                 if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                              nullptr, IID_PPV_ARGS(&t))))
                                     return fail("the fog's froxels", hr);
-                            vd.Format = DXGI_FORMAT_R16_FLOAT;
+                            vd.DepthOrArraySize = UINT16(kFogSlices);
+                            // OpenRFG64: RGBA16F, as the froxels (it was R16F): the ratio, then the indoor dust's light
+                            // from the sun and from the sky, and its transmittance (fog_integrate.hlsl)
                             if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                          nullptr, IID_PPV_ARGS(&set.fog_ratio))))
                                 return fail("the fog's light", hr);
@@ -1300,9 +1433,11 @@ int run(const RunParams& p) {
                         const D3D12_SHADER_RESOURCE_VIEW_DESC rawSrv = srv_of(DXGI_FORMAT_R32G32B32A32_FLOAT);
                         dev->CreateShaderResourceView(set.glass_prev, &rawSrv, at(kTableGlass + 3));  // the history, t3
                         dev->CreateUnorderedAccessView(set.glass_raw, nullptr, &rawUav, at(kTableGlass + 5));
-                        for (UINT s = 0; s < 5; ++s)
-                            if (s != 3) dev->CreateShaderResourceView(set.depth, &depthSrv, at(kTableGlassFilter + s));
+                        for (UINT s = 0; s < 3; ++s) dev->CreateShaderResourceView(set.depth, &depthSrv, at(kTableGlassFilter + s));
                         dev->CreateShaderResourceView(set.glass_raw, &rawSrv, at(kTableGlassFilter + 3));
+                        // what the glass reflects, before the filter's blur: glass_light's u7, the filter's t4
+                        dev->CreateShaderResourceView(set.glass_refl_raw, &rawSrv, at(kTableGlassFilter + 4));
+                        dev->CreateUnorderedAccessView(set.glass_refl_raw, nullptr, &rawUav, at(kTableGlassReflRaw));
                         dev->CreateUnorderedAccessView(set.glass, nullptr, &giUav, at(kTableGlassFilter + 5));
                         // what the clear glass reflects (a null view without it: the pass's writes go nowhere)
                         dev->CreateUnorderedAccessView(set.glass_refl, nullptr, &giUav, at(kTableGlassRefl));
@@ -1310,6 +1445,10 @@ int run(const RunParams& p) {
                     if (set.sun_tint) {  // the sun through clear glass
                         const D3D12_UNORDERED_ACCESS_VIEW_DESC tintUav = uav_of(DXGI_FORMAT_R8G8B8A8_UNORM);
                         dev->CreateUnorderedAccessView(set.sun_tint, nullptr, &tintUav, at(kTableSunTint));
+                    }
+                    if (set.view_tint) {  // OpenRFG64: what is seen through clear glass
+                        const D3D12_UNORDERED_ACCESS_VIEW_DESC viewUav = uav_of(DXGI_FORMAT_R8G8B8A8_UNORM);
+                        dev->CreateUnorderedAccessView(set.view_tint, nullptr, &viewUav, at(kTableViewTint));
                     }
                     if (set.fog && set.fog_ratio) {  // the fog's passes: their 3D textures at t3 and u0, the depths around them
                         D3D12_SHADER_RESOURCE_VIEW_DESC visSrv3{};
@@ -1320,11 +1459,12 @@ int run(const RunParams& p) {
                         D3D12_UNORDERED_ACCESS_VIEW_DESC visUav3{};
                         visUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         visUav3.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
-                        visUav3.Texture3D.WSize = kFogSlices;
+                        visUav3.Texture3D.WSize = 2 * kFogSlices;  // OpenRFG64: both grids (fog_vis is twice as deep)
                         D3D12_SHADER_RESOURCE_VIEW_DESC ratioSrv3 = visSrv3;
-                        ratioSrv3.Format = DXGI_FORMAT_R16_FLOAT;
+                        ratioSrv3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         D3D12_UNORDERED_ACCESS_VIEW_DESC ratioUav3 = visUav3;
-                        ratioUav3.Format = DXGI_FORMAT_R16_FLOAT;
+                        ratioUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                        ratioUav3.Texture3D.WSize = kFogSlices;
                         auto depths = [&](UINT t) {  // t0, t1, t4: depth; t2: the previous depth
                             for (UINT s = 0; s < 5; ++s)
                                 if (s != 3) dev->CreateShaderResourceView(s == 2 ? set.prev_depth : set.depth, &depthSrv, at(t + s));
@@ -1403,6 +1543,7 @@ int run(const RunParams& p) {
                         dev->CreateUnorderedAccessView(set.refl_history[w], nullptr, &rUav, at(t + 5));
                         dev->CreateShaderResourceView(set.refl_history[w], &rSrv, at(f + 0));
                         for (UINT s = 1; s < 5; ++s) dev->CreateShaderResourceView(set.depth, &depthSrv, at(f + s));
+                        dev->CreateShaderResourceView(set.refl_traced, &rSrv, at(f + 2));  // refl_filter's t2: hit distances
                         dev->CreateUnorderedAccessView(set.reflection, nullptr, &rUav, at(f + 5));
                     }
                 }
@@ -1476,6 +1617,41 @@ int run(const RunParams& p) {
             ++skippedNoSet;
             next = 0;
         }
+        // OpenRFG64: the game paused (its menu, a quick pause; Block::game_paused): no passes this frame. Its outputs stay
+        // as the last frame left them (the world and the camera stand still), their histories and the frame count too, so
+        // the lighting goes on unchanged when the game does. The frame is still answered, after its fence A, so the
+        // plugin's seam applies those outputs at once instead of waiting Host.WaitMs for it.
+        // Only once the plugin has reached the frame (its plugin_frame, stored after its game_paused and its fence A):
+        // answered ahead of it, the core raced thousands of frames ahead (queued up to frame 8402 of 2799), each a wait on
+        // fence A on its queue, with no ring slot to hold it back: the game froze and the whole machine lagged.
+        if (next && b->game_paused && historyValid && set.generation != 0 && rfgrt_ipc::load64(&b->plugin_frame) < next) {
+            next = 0;  // not reached yet: idle below until it is (a published scene or 2 ms)
+        } else if (next && b->game_paused && historyValid && set.generation != 0) {
+            if (!pausedNow)
+                logf("paused: %s; no passes until it goes on (frame %lld)",
+                     b->game_paused == 2 ? "F11 shows the game's own lighting" : "the game is paused", static_cast<long long>(next));
+            pausedNow = true;
+            if (b->game_paused == 2) pausedVanilla = true;
+            ++pausedFrames;
+            queue->Wait(fenceA, UINT64(next));
+            queue->Signal(fenceB, UINT64(next));
+            n = sig = next;
+            rfgrt_ipc::store64(&b->host_submitted, sig);
+            did = true;
+            next = 0;
+        } else if (next && pausedNow) {
+            logf("paused: the game goes on after %llu frames without passes (frame %lld)", static_cast<unsigned long long>(pausedFrames),
+                 static_cast<long long>(next));
+            pausedNow = false;
+            pausedFrames = 0;
+            // F11's view: the camera and the world moved on meanwhile, so the last outputs no longer line up with the
+            // view; reprojected, they would smear for a moment. The histories start anew instead.
+            if (pausedVanilla) {
+                historyValid = false;
+                fogHistory = false;
+                pausedVanilla = false;
+            }
+        }
         // The ring slot must be free: its last frame done.
         if (next && slotFrame[k] && done < UINT64(slotFrame[k])) {
             waitFor = UINT64(slotFrame[k]);
@@ -1537,9 +1713,11 @@ int run(const RunParams& p) {
                                 memcpy(&v, &u, 4);
                                 return v;
                             };
-                            logf("sky: the drawn sky's mean radiance (%.4f %.4f %.4f) over %u of 1024 directions; at the top centre "
+                            logf("sky: the drawn sky's mean radiance (%.4f %.4f %.4f) over %u of 1024 directions; the game's sky "
+                                 "dome's (%.4f %.4f %.4f; 0 without its colours), the learnt over it %.3f; at the top centre "
                                  "the pass reads the lit colour (%.4f %.4f %.4f), depth %.6f, previous depth %.6f, flags 0x%X",
-                                 fl(c[48]), fl(c[49]), fl(c[50]), c[51], fl(c[52]), fl(c[53]), fl(c[54]), fl(c[55]), fl(c[56]), c[57]);
+                                 fl(c[48]), fl(c[49]), fl(c[50]), c[51], fl(c[58]), fl(c[59]), fl(c[62]), fl(c[63]), fl(c[52]),
+                                 fl(c[53]), fl(c[54]), fl(c[55]), fl(c[56]), c[57]);
                         }
                         if (probeFrame[k] && probeFrame[k] == slotFrame[k] && c[32] == 0x50524F42u) {
                             auto f32 = [](uint32_t u) {
@@ -1743,6 +1921,8 @@ int run(const RunParams& p) {
                 in[inCount++] = transition(set.glass_fog, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (set.sun_tint)
                 in[inCount++] = transition(set.sun_tint, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (set.view_tint)
+                in[inCount++] = transition(set.view_tint, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (set.fog) in[inCount++] = transition(set.fog, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             cl->ResourceBarrier(inCount, in);
             cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 2));
@@ -1842,14 +2022,22 @@ int run(const RunParams& p) {
                     cl->Dispatch(1, 1, 1);
                     cl->ResourceBarrier(1, &cb);
                     // pass 1: this frame's visibility, a few rays a pixel
-                    c.flags = depthFlag | frostedFlag;
+                    // OpenRFG64: with the materials (flags 128), through alpha-tested materials' holes; never reading an
+                    // unbound root SRV (no material buffer yet)
+                    const D3D12_GPU_VIRTUAL_ADDRESS sunMaterials = scene.materials_va();
+                    c.flags = depthFlag | frostedFlag | (sunMaterials ? 128u : 0u);
                     cl->SetPipelineState(comparePso);
                     cl->SetComputeRootSignature(compareRs);
                     cl->SetComputeRootDescriptorTable(0, table(kTableTrace));
                     cl->SetComputeRootShaderResourceView(1, tlas.address(k));
                     cl->SetComputeRootUnorderedAccessView(2, countsVa);
-                    cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
+                    cl->SetComputeRoot32BitConstants(3, kCompareTracedDwords, &c, 0);
                     cl->SetComputeRootShaderResourceView(4, tlas.instance_table(k));
+                    if (sunMaterials) {
+                        cl->SetComputeRootDescriptorTable(5, table(kGeoPages));
+                        cl->SetComputeRootShaderResourceView(6, sunMaterials);
+                        cl->SetComputeRootDescriptorTable(7, table(kTableTextures));
+                    }
                     cl->Dispatch((set.width + 7) / 8, (set.height + 7) / 8, 1);
                     // pass 2: into the accumulation over frames (history[histOut], from history[1 - histOut])
                     const D3D12_RESOURCE_BARRIER toTemporal[2] = {
@@ -1924,7 +2112,7 @@ int run(const RunParams& p) {
                         g.gi2[2] = b->gi_sun_bounce_albedo;  // GI.SunBounceAlbedo (trace_common.hlsli bounce_scale)
                         g.gi2[3] = b->gi_shade_bounce_albedo;  // GI.ShadeBounceAlbedo (the same)
                         memcpy(g.world, h->render_offset, sizeof(float) * 3);
-                        g.world[3] = cacheOn ? 1.0f : 0.0f;
+                        g.world[3] = cacheOn ? float(epoch_age(light_epoch(h->ambient, h->back_ambient, h->light_color, h->fog_color, next), next)) + 1.0f : 0.0f;  // OpenRFG64: frames since the lighting epoch + 1
                         g.sky_probe[0] = skyOn ? 1.0f : 0.0f;
                         g.sky_probe[1] = 0.990268f;  // cos 8 degrees: the sun's disk and glow
                         g.sky_probe[2] = b->gi_sky_drawn;
@@ -1939,6 +2127,8 @@ int run(const RunParams& p) {
                         g.fog[2] = h->fog_distance[3];
                         g.fog[3] = fogSet ? b->fog_near : 0.0f;  // Fog.Near: the volumetric fog's (the game's keeps its start)
                         g.glass[0] = b->refl_glass_f0;
+                        g.glass[2] = b->refl_blur_distance > 0.0f ? b->refl_blur_distance : 0.0f;  // glass_light's blur
+                        g.glass[3] = b->glass_tint;  // OpenRFG64: view_tint.hlsl's strength (GI.GlassTint)
                         {  // the game's cloud shadows: on the GI's hits', the fog's and the glass's sunlight (the direct
                            // sunlight gets them from the game's ClbTexture, into which the sun shadow is multiplied)
                             const uint32_t tex = h->cloud_texture;
@@ -1947,11 +2137,14 @@ int run(const RunParams& p) {
                             g.cloud2[0] = h->cloud_shadow[0];
                             g.cloud2[1] = h->cloud_shadow[1];
                             memcpy(&g.cloud2[2], &id, sizeof(id));
-                            g.cloud2[3] = 0.0f;
+                            g.cloud2[3] = 0.0f;  // OpenRFG64: or the sky haze's far plane, below with the fog
                             if (id) ++cloudFrames;
                         }
                         g.probe[0] = b->probe_x > 0.0f && b->probe_x < 1.0f ? b->probe_x : 0.5f;
                         g.probe[1] = b->probe_y > 0.0f && b->probe_y < 1.0f ? b->probe_y : 0.5f;
+                        // OpenRFG64: the indoor dust (fog_integrate.hlsl), with the volumetric fog only
+                        g.probe[2] = fogSet && b->fog_dust > 0.0f ? b->fog_dust : 0.0f;
+                        g.probe[3] = b->fog_dust_light;
                         g.glass[1] = set.glass_refl && b->refl_glass ? 1.0f : 0.0f;
                         if (fogSet) {  // its grid
                             memcpy(g.fog_color, h->fog_color, sizeof(float) * 3);
@@ -1968,6 +2161,10 @@ int run(const RunParams& p) {
                             g.fog4[0] = float(b->fog_rays > 0 ? b->fog_rays : 1);
                             g.fog4[1] = b->fog_filter ? 1.0f : 0.0f;
                             g.fog4[3] = b->fog_walls ? 1.0f : 0.0f;
+                            // OpenRFG64 Fog.SkyHaze: the far plane the sky is fogged at (cloud2.w, the one spare constant;
+                            // 0 off): the real far clip, not the grid's clamped end, as the terrain beyond it gets its fog
+                            const float hazeFar = std::isfinite(farPlane) && farPlane > 1.0f ? farPlane : 0.0f;
+                            g.cloud2[3] = b->fog_sky_haze ? hazeFar : 0.0f;
                             // the fog in front of the clear glass (fog_apply.hlsl, after the glass's passes): written then,
                             // and the glass's reflections left unfaded (the patched glass shader fogs them with the glass)
                             g.fog4[2] = set.glass_fog && set.glass_raw && glassPso && glassFilterPso && set.glass ? 1.0f : 0.0f;
@@ -2037,6 +2234,17 @@ int run(const RunParams& p) {
                             constexpr size_t kTexAt = 16 + sizeof(rfgrt_frame::Emitter) * rfgrt_frame::kMaxEmitters;
                             static_assert(kTexAt + sizeof(uint32_t) * rfgrt_frame::kMaxEmitters <= kEmitterCbBytes, "emitter cb");
                             if (count) memcpy(ec + kTexAt, h->emitter_texture, sizeof(uint32_t) * count);
+                            // OpenRFG64: the sky dome (sky_resolve.hlsl sky_dome): the game's ten colours, then x 1 with
+                            // them, y the far clip (the dome's fog spans it)
+                            constexpr size_t kSkyAt = kTexAt + sizeof(uint32_t) * rfgrt_frame::kMaxEmitters;
+                            float dome[44] = {};
+                            static_assert(kSkyAt + sizeof(dome) <= kEmitterCbBytes, "emitter cb: the sky dome");
+                            if (h && h->sky_valid && std::isfinite(h->camera.far_clip) && h->camera.far_clip > 1.0f) {
+                                memcpy(dome, h->sky_colors, sizeof(h->sky_colors));
+                                dome[40] = 1.0f;
+                                dome[41] = h->camera.far_clip;
+                            }
+                            memcpy(ec + kSkyAt, dome, sizeof(dome));
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }
                         if (const D3D12_GPU_VIRTUAL_ADDRESS eva = screenQuads.data(k)) cl->SetComputeRootShaderResourceView(16, eva);
@@ -2094,18 +2302,25 @@ int run(const RunParams& p) {
                                 transition(set.glass_prev, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
                             cl->ResourceBarrier(2, h2);
                             cl->SetPipelineState(glassPso);
+                            // OpenRFG64: glass_light writes what the glass reflects into glass_refl_raw, the filter blurs it into
+                            // the plugin's texture (the patched glass shader's t19)
                             cl->SetComputeRootDescriptorTable(0, table(kTableGlass));
-                            cl->SetComputeRootDescriptorTable(12, table(kTableGlassRefl));
+                            cl->SetComputeRootDescriptorTable(12, table(kTableGlassReflRaw));
                             cl->Dispatch(gx, gy, 1);
-                            const D3D12_RESOURCE_BARRIER g1 = transition(set.glass_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                                                                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                            cl->ResourceBarrier(1, &g1);
+                            const D3D12_RESOURCE_BARRIER g1[2] = {
+                                transition(set.glass_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                                transition(set.glass_refl_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
+                            cl->ResourceBarrier(2, g1);
                             cl->SetPipelineState(glassFilterPso);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGlassFilter));
+                            cl->SetComputeRootDescriptorTable(12, table(kTableGlassRefl));
                             cl->Dispatch(gx, gy, 1);
-                            const D3D12_RESOURCE_BARRIER g2 = transition(set.glass_raw, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                                                                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                            cl->ResourceBarrier(1, &g2);
+                            const D3D12_RESOURCE_BARRIER g2[2] = {
+                                transition(set.glass_raw, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                                transition(set.glass_refl_raw, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
+                            cl->ResourceBarrier(2, g2);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
                         }
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 11));
@@ -2113,6 +2328,12 @@ int run(const RunParams& p) {
                             cl->SetPipelineState(sunTintPso);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
                             cl->SetComputeRootDescriptorTable(12, table(kTableSunTint));
+                            cl->Dispatch(gx, gy, 1);
+                        }
+                        if (viewTintPso && set.view_tint) {  // OpenRFG64: what is seen through clear glass, on the trace's bindings
+                            cl->SetPipelineState(viewTintPso);
+                            cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
+                            cl->SetComputeRootDescriptorTable(12, table(kTableViewTint));
                             cl->Dispatch(gx, gy, 1);
                         }
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 7));
@@ -2123,7 +2344,8 @@ int run(const RunParams& p) {
                             // none, so the texture never holds an older frame's.
                             const D3D12_RESOURCE_STATES uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                         srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                            const bool lit = g.fog[0] > 0.0f;
+                            // OpenRFG64: or the indoor dust (the game's fog is often 0: the dust alone then)
+                            const bool lit = g.fog[0] > 0.0f || g.probe[2] > 0.0f;
                             if (lit) {
                                 const D3D12_RESOURCE_BARRIER f0 = transition(set.fog_vis[1 - fogOut], uav, srv);
                                 cl->ResourceBarrier(1, &f0);
@@ -2321,13 +2543,17 @@ int run(const RunParams& p) {
                         g.gi2[0] = 1.0f;
                         g.gi2[1] = b->gi_sky;
                         memcpy(g.world, h->render_offset, sizeof(float) * 3);
-                        g.world[3] = cacheOn ? 1.0f : 0.0f;
+                        g.world[3] = cacheOn ? float(epoch_age(light_epoch(h->ambient, h->back_ambient, h->light_color, h->fog_color, next), next)) + 1.0f : 0.0f;  // OpenRFG64: frames since the lighting epoch + 1
                         g.sky_probe[0] = skyOn ? 1.0f : 0.0f;
                         g.sky_probe[1] = 0.990268f;
                         g.sky_probe[2] = b->gi_sky_drawn;
                         g.sky_probe[3] = std::tan(b->shadow_sun_angle_deg * 3.14159265f / 180.0f);  // the glass's sun
                         memcpy(g.terrain, b->terrain_albedo, sizeof(float) * 3);  // the terrain's albedo (GI.TerrainAlbedo)
                         g.terrain[3] = b->gi_clamp;  // OpenRFG64 GI.Clamp (trace_common.hlsli ray_clamp)
+                        // refl_filter: the hit distance of the full blur (Reflections.BlurDistance), its radius (12 px at
+                        // 1080 lines)
+                        g.glass[2] = b->refl_blur_distance > 0.0f ? b->refl_blur_distance : 0.0f;
+                        g.glass[3] = 12.0f * float(set.height) / 1080.0f;
                         memcpy(reflCbCpu + uint64_t(k) * 512, &g, sizeof(g));
                         const UINT gx = (set.width + 7) / 8, gy = (set.height + 7) / 8;
                         cl->SetComputeRootSignature(giRs);
@@ -2359,7 +2585,7 @@ int run(const RunParams& p) {
                         const D3D12_RESOURCE_BARRIER rToFilter =
                             transition(set.refl_history[histOut], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                         cl->ResourceBarrier(1, &rToFilter);
-                        cl->SetPipelineState(giFilterPso);
+                        cl->SetPipelineState(reflFilterPso);
                         cl->SetComputeRootDescriptorTable(0, table(kTableReflFilter + 6 * UINT(histOut)));
                         cl->Dispatch(gx, gy, 1);
                         const D3D12_RESOURCE_BARRIER rBack[3] = {
@@ -2396,11 +2622,11 @@ int run(const RunParams& p) {
                     cl->SetComputeRootUnorderedAccessView(2, countsVa);
                     cl->SetComputeRootShaderResourceView(4, tlas.instance_table(k));
                     c.flags = 1;  // clear the counters
-                    cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
+                    cl->SetComputeRoot32BitConstants(3, kCompareTracedDwords, &c, 0);
                     cl->Dispatch(1, 1, 1);
                     cl->ResourceBarrier(1, &cb);
                     c.flags = reversed ? 2u : 0u;
-                    cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
+                    cl->SetComputeRoot32BitConstants(3, kCompareTracedDwords, &c, 0);
                     cl->Dispatch((set.width + 7) / 8, (set.height + 7) / 8, 1);
                 }
             } else {
@@ -2441,6 +2667,8 @@ int run(const RunParams& p) {
                 out[outCount++] = transition(set.glass_fog, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
             if (set.sun_tint)
                 out[outCount++] = transition(set.sun_tint, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+            if (set.view_tint)
+                out[outCount++] = transition(set.view_tint, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
             if (set.fog) out[outCount++] = transition(set.fog, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
             cl->ResourceBarrier(outCount, out);
             cl->ResolveQueryData(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps), kStamps, readback, UINT64(k) * kReadback);
@@ -2542,6 +2770,10 @@ int run(const RunParams& p) {
                          double(tlas.stats.glass_partial) / double(tlas.stats.frames),
                          double(tlas.stats.glass_translucent) / double(tlas.stats.frames),
                          double(tlas.stats.glass_by_mesh) / double(tlas.stats.frames));
+                if (tlas.stats.frames)
+                    logf("TLAS alpha test: per frame %.1f instances non-opaque for an alpha-tested material (rays through "
+                         "their texture's holes: the sun's shadows, the GI's and the reflections' rays)",
+                         double(tlas.stats.alpha_instances) / double(tlas.stats.frames));
                 if (use_screens && tlas.stats.frames)
                     logf("screens: the particles that give light in the TLAS in %llu of %llu frames, %.1f quads in those (%llu at "
                          "most), %llu left out (not finite)",
@@ -2731,9 +2963,12 @@ int run(const RunParams& p) {
     release(set.glass_raw);
     release(set.glass_prev);
     release(set.glass_refl);
+    release(set.glass_refl_raw);
     release(set.glass_fog);
     release(set.sun_tint);
     release(sunTintPso);
+    release(set.view_tint);
+    release(viewTintPso);
     release(glassPso);
     release(glassFilterPso);
     release(set.fog);
@@ -2770,6 +3005,7 @@ int run(const RunParams& p) {
     release(rrGuidesRs);
     release(giTemporalPso);
     release(reflTemporalPso);
+    release(reflFilterPso);
     release(giFilterPso);
     release(giAtrousPso);
     release(giRs);

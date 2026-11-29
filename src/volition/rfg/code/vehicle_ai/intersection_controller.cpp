@@ -132,6 +132,10 @@ static intersection_controller* ixc_allocate_controller(unsigned int road1, int 
 {
     if (Free_intersection_controllers == NO_CONTROLLER)
     {
+#ifdef OPENRFG_X64
+        void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+        openrfg_fail_log("ixc-full", "all %d intersection controllers in use", MAX_INTERSECTION_CONTROLLERS);
+#endif
         return nullptr;
     }
     const object_path_road* road1p = World.object_from_handle<object_path_road>(road1);
@@ -427,6 +431,13 @@ static bool ixc_add_vehicle_to_queue(intersection_controller* ixcp, const vehicl
 {
     if (ixcp->queue_size >= MAX_QUEUE || ixc_get_queue_index(ixcp, vp) != -1)
     {
+#ifdef OPENRFG_X64
+        if (ixcp->queue_size >= MAX_QUEUE)
+        {
+            void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+            openrfg_fail_log("ixc-queue-full", "intersection %d queue full (%d): vehicle 0x%X not queued", (int)ixc_index(ixcp), MAX_QUEUE, vp->get_handle());
+        }
+#endif
         return false;
     }
     ixcp->vehicle_queue[ixcp->queue_size] = vp->get_handle();
@@ -584,4 +595,17 @@ bool intersection_controller_vehicle_at_top_of_queue(const vehicle* vp)
         return false;
     }
     return ixc_get_queue_index(&Intersection_controllers[index], vp) == 0;
+}
+
+// OpenRFG diagnostics: the vehicle's place in its intersection queue and the queue's size, or false if it has none.
+bool intersection_controller_openrfg_queue_info(const vehicle* vp, int& queue_index, int& queue_size)
+{
+    const unsigned int index = vp->vai.active_intersection_controller;
+    if (index == NO_CONTROLLER || index >= MAX_INTERSECTION_CONTROLLERS)
+    {
+        return false;
+    }
+    queue_index = ixc_get_queue_index(&Intersection_controllers[index], vp);
+    queue_size = Intersection_controllers[index].queue_size;
+    return true;
 }

@@ -112,6 +112,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <chrono>
 
 // ---- file-private types (rfg.pdb); district_index_data is in loading.h and input_register_type in
 // ui_document_manager.h since UI0
@@ -498,6 +499,40 @@ static void gs_load_exit(game_state new_state)
     Loading_input_id = -1;
 }
 
+// OpenRFG64 load timing: one LOADTIME line per phase of GS_LOAD (the loading screen's assets, the territory's load job,
+// its setup over frames), to see where a load's time goes before speeding it up. Logging only.
+void openrfg_log(const char* text); // crash_early.cpp
+void openrfg_stream2_io_reset(); // stream2_os.cpp
+void openrfg_stream2_io_report(char* text, size_t size); // stream2_os.cpp
+namespace {
+std::chrono::steady_clock::time_point Gs_load_t_start, Gs_load_t_phase;
+int Gs_load_setup_frames = 0;
+void gs_load_mark(const char* phase, bool total)
+{
+    const auto now = std::chrono::steady_clock::now();
+    const double phase_ms = std::chrono::duration<double, std::milli>(now - Gs_load_t_phase).count();
+    const double total_ms = std::chrono::duration<double, std::milli>(now - Gs_load_t_start).count();
+    char text[896];
+    if (total)
+        snprintf(text, sizeof(text), "LOADTIME %s %.0f ms over %d frames; GS_LOAD in all %.0f ms", phase, phase_ms, Gs_load_setup_frames, total_ms);
+    else
+        snprintf(text, sizeof(text), "LOADTIME %s %.0f ms", phase, phase_ms);
+    openrfg_log(text);
+    Gs_load_t_phase = now;
+    if (total)
+    {
+        openrfg_stream2_io_report(text, sizeof(text));
+        openrfg_log(text);
+    }
+}
+}  // namespace
+
+// The phases inside the territory load job (world::load_territory, on its job thread while the main thread only polls).
+void openrfg_load_mark(const char* phase)
+{
+    gs_load_mark(phase, false);
+}
+
 // 0x00912E70 (:1970)
 // The level load in frames: first the loading screen document and images stream in; then the territory loads, on a
 // scheduler job (Async_level_load, the default) or here, and is set up (world::setup_territory) over the following
@@ -508,6 +543,9 @@ static void gs_load_process()
     if (Gs_load_first_frame)
     {
         Gs_load_first_frame = false;
+        Gs_load_t_start = Gs_load_t_phase = std::chrono::steady_clock::now();
+        Gs_load_setup_frames = 0;
+        openrfg_stream2_io_reset();
     }
     else if (Loading_doc_handle == -1 || Loading_assets_loaded)
     {
@@ -567,6 +605,7 @@ static void gs_load_process()
             job.type = ccjt_havok;
             job.scratch_buffer = (unsigned char*)Async_load_scratch_pool->alloc(0x40000, 0);
             job.scratch_buffer_size = 0x40000;
+            gs_load_mark("loading screen's assets", false);
             scheduler_add_job(nullptr, &job, nullptr);
             Gs_load_in_progress = true;
             os_sleep(10);
@@ -583,13 +622,16 @@ static void gs_load_process()
             Common_page_pool.release_virtual_mempool(Async_load_scratch_pool);
             Async_load_scratch_pool = nullptr;
             Gs_load_setup_in_progress = true;
+            gs_load_mark("territory load job (seen done)", false);
         }
         else if (!Gs_load_setup_finished && Gs_load_success)
         {
             Gs_load_setup_finished = World.setup_territory();
+            ++Gs_load_setup_frames;
         }
         else
         {
+            gs_load_mark("territory setup", true);
             Gs_load_first_frame = false;
             Gs_load_in_progress = false;
             Gs_load_finished = false;
@@ -1752,7 +1794,7 @@ static loading_screen_tip_type loading_screen_lookup_tip_type(const char* name)
 }
 
 // 0x00888760 (:884)
-// LTCG: xml_root in EAX. A tip's title, text, icon and type. Original bug kept: an unknown type (-1) is accepted.
+// LTCG: xml_root in EAX. A tip's title, text, icon and type. Original bug (fixed below): an unknown type (-1) was accepted.
 static bool loading_screen_parse_tip(xml_element* xml_root, loading_screen_tip_data& tip_def)
 {
     if (xml_root == nullptr)
@@ -1780,7 +1822,7 @@ static bool loading_screen_parse_tip(xml_element* xml_root, loading_screen_tip_d
         return false;
     }
     tip_def.type = loading_screen_lookup_tip_type(element->text);
-    return tip_def.type != LSTT_NUM_TYPES;
+    return tip_def.type != LSTT_INVALID && tip_def.type != LSTT_NUM_TYPES; // Deviation (OpenRFG): unknown types refused
 }
 
 // 0x008BF650 (:919)
@@ -2084,8 +2126,8 @@ void loading_screen_process_ui_data()
         const int overlay_index = Loading_screen_images[i].overlay_img_index;
         loading_screen_layout* layout = &Loading_image_data[Loading_screen_images[i].base_img_index];
         loading_screen_layout* overlay = nullptr;
-        // Original bug kept: the overlay index is bounded by the image count, not the overlay count.
-        if (overlay_index >= 0 && overlay_index < Loading_image_data.size())
+        // Original bug (fixed below): the overlay index was bounded by the image count, not the overlay count.
+        if (overlay_index >= 0 && overlay_index < Loading_image_overlay_data.size()) // Deviation (OpenRFG): the overlay count
         {
             overlay = &Loading_image_overlay_data[overlay_index];
         }
@@ -2389,8 +2431,8 @@ void loading_screen_select_loading_images()
                     if (Loading_screen_images[k].overlay_img_index == overlay)
                     {
                         overlay_unique = false;
-                        // Original bug kept: the overlay index wraps at the image name count.
-                        if ((unsigned int)++overlay >= num_names)
+                        // Original bug (fixed below): the overlay index wrapped at the image name count.
+                        if (++overlay >= num_overlays) // Deviation (OpenRFG): at the overlay count
                         {
                             overlay = 0;
                         }

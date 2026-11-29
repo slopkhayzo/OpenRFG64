@@ -56,7 +56,7 @@ static void vehicle_force_corpse_removal(const int count)
     if (Vehicle_system_avoid_despawn && count <= VEHICLE_MAX_CORPSES_WHILE_AVOIDING_DESPAWN) {
         return;
     }
-    // Original bug kept: 32 entries, filled without a bound.
+    // Original bug (fixed below): 32 entries, filled without a bound.
     vehicle* corpses[32];
     float distances[32];
     bool protected_corpse[32];
@@ -73,6 +73,9 @@ static void vehicle_force_corpse_removal(const int count)
         vector bmax;
         vp->get_bbox(bmin, bmax);
         const float distance = vp->render_distance.get_apparent_distance(vp->pos);
+        if (found >= 32) { // Deviation (OpenRFG): the 32 found first are the candidates
+            break;
+        }
         distances[found] = distance < 0.0f ? -distance : distance;
         corpses[found] = vp;
         visible[found] = game_render_is_object_visible(bmin, bmax);
@@ -82,14 +85,15 @@ static void vehicle_force_corpse_removal(const int count)
 
     float farthest = -1.0f;
     int choice = -1;
-    for (int i = 0; i < count; i++) {
+    // Deviation (OpenRFG): the loops walk the corpses found, not the caller's count, and none found removes nothing.
+    for (int i = 0; i < found; i++) {
         if (!visible[i] && !protected_corpse[i] && farthest < distances[i]) {
             choice = i;
             farthest = distances[i];
         }
     }
     if (choice == -1) {
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < found; i++) {
             if (!protected_corpse[i] && farthest < distances[i]) {
                 choice = i;
                 farthest = distances[i];
@@ -97,12 +101,15 @@ static void vehicle_force_corpse_removal(const int count)
         }
     }
     if (choice == -1) {
-        for (int i = 0; i < count; i++) {
+        for (int i = 0; i < found; i++) {
             if (farthest < distances[i]) {
                 choice = i;
                 farthest = distances[i];
             }
         }
+    }
+    if (choice == -1) {
+        return;
     }
     vehicle_fade_out(corpses[choice], 1000, true, false);
 }
@@ -489,9 +496,12 @@ int vehicle_info_get_type(const vehicle_info* vinfo)
 // 0x00B84B70 (:1130)
 unsigned int vehicle_get_num_object_item_spots(unsigned int vehicle_handle)
 {
-    // Original bug kept: a bad handle calls through null.
+    // Original bug (fixed below): a bad handle called through null.
     vehicle* vp = vehicle_handle != 0xFFFFFFFF ? World.object_from_handle<vehicle>(vehicle_handle) : NULL;
     unsigned int count = 0;
+    if (vp == NULL) {
+        return 0; // Deviation (OpenRFG): no vehicle, no spots.
+    }
     while (vp->get_nth_tag_index_from_name("smuggling_item", count + 1) != -1) {
         count++;
     }
@@ -695,8 +705,9 @@ void vehicle_info_reload_table()
 
     for (int i = 0; i < num_vehicles; i++) {
         vehicle* vp = World.get_object<vehicle>(i);
-        // Original bug kept: a display name no longer in the table gives entry -1.
-        vp->info = &Vehicle_info_pool[vehicle_get_type_by_display_name((const char*)vp->info)];
+        // Original bug (fixed below): a display name no longer in the table gave entry -1.
+        const int type = vehicle_get_type_by_display_name((const char*)vp->info);
+        vp->info = &Vehicle_info_pool[type < 0 ? 0 : type]; // Deviation (OpenRFG): the first entry rather than the one before it
     }
     Common_mempool.restore_to_mark(common_mark);
 }
@@ -721,14 +732,14 @@ const vehicle_info* vehicle_lookup_by_name_partial_match(const char* name, char*
         if (v_stricmp(name, info->name) == 0) {
             return info;
         }
-        // Original bug kept: the lowered copy of the name is made and never used.
+        // Original bug (fixed below): the lowered copy of the name was made and never used.
         char lower_name[256];
         strncpy_safe(lower_name, name, 0x100);
         str_make_lower(lower_name);
         char lower_candidate[256];
         strncpy_safe(lower_candidate, info->name, 0x100);
         str_make_lower(lower_candidate);
-        if (strstr(lower_candidate, name) != NULL) {
+        if (strstr(lower_candidate, lower_name) != NULL) { // Deviation (OpenRFG): both sides lowered
             matches.add(info);
         }
     }
@@ -762,19 +773,22 @@ const vehicle_info* vehicle_lookup_by_display_name_partial_match(const char* nam
         if (v_stricmp(name, info->display_name) == 0) {
             return info;
         }
-        // Original bug kept: the searched name is not lowered, only the candidate.
+        // Original bug (fixed below): the searched name was not lowered, only the candidate.
+        char lower_name[256]; // Deviation (OpenRFG): both sides lowered
+        strncpy_safe(lower_name, name, 0x100);
+        str_make_lower(lower_name);
         const char* found;
         if (info->variant_family == NULL) {
             char lower_display[256];
             strncpy_safe(lower_display, info->display_name, 0x100);
             str_make_lower(lower_display);
-            found = strstr(lower_display, name);
+            found = strstr(lower_display, lower_name);
         }
         else {
             char lower_family[256];
             strncpy_safe(lower_family, info->variant_family, 0x100);
             str_make_lower(lower_family);
-            found = strstr(lower_family, name);
+            found = strstr(lower_family, lower_name);
         }
         if (found != NULL) {
             matches.add(info);

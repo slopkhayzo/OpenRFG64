@@ -208,6 +208,10 @@ static const object_spawn_region* find_spawn_region(human_teams team, bool vehic
 // Original bug kept: a handle whose object is gone reads through null at parent. Both callers can pass a null objp too.
 static bool is_roadblock_child(unsigned int root_handle, const object* objp)
 {
+    if (objp == nullptr)
+    {
+        return false; // Deviation (OpenRFG): null check
+    }
     unsigned int handle = objp->get_parent();
     while (handle != 0xFFFFFFFF && handle != root_handle)
     {
@@ -215,6 +219,10 @@ static bool is_roadblock_child(unsigned int root_handle, const object* objp)
         if (parent_objp != nullptr && parent_objp->get_obj_type() == OT_ROADBLOCK_NODE)
         {
             return true;
+        }
+        if (parent_objp == nullptr)
+        {
+            return false; // Deviation (OpenRFG): a gone parent ends the walk
         }
         handle = parent_objp->get_parent();
     }

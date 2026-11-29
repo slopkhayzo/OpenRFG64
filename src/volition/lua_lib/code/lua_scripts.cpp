@@ -57,8 +57,8 @@ static void indent_helper(int count)
 }
 
 // 0x00C2FF10 (:138)
-// filename with ".lua" appended unless it already ends in it (case-insensitive). Original bug kept: a name shorter than
-// four characters is compared from before its start.
+// filename with ".lua" appended unless it already ends in it (case-insensitive). Original bug (fixed below): a name
+// shorter than four characters was compared from before its start.
 static bool fix_up_script_filename(char* filename_out, unsigned int out_size, const char* filename)
 {
     if (filename_out == NULL || filename == NULL)
@@ -66,7 +66,7 @@ static bool fix_up_script_filename(char* filename_out, unsigned int out_size, co
         return false;
     }
     const unsigned int length = (unsigned int)strlen(filename);
-    if (v_stricmp(filename + (length - 4), ".lua") == 0)
+    if (length >= 4 && v_stricmp(filename + (length - 4), ".lua") == 0) // Deviation (OpenRFG): only a name long enough
     {
         if (length < out_size)
         {
@@ -83,8 +83,8 @@ static bool fix_up_script_filename(char* filename_out, unsigned int out_size, co
 }
 
 // 0x00C2FF90 (:155)
-// Reads the script through cfile into temp_mempool and runs it (chunk name: the name as given). Original bug kept: when
-// the pool cannot hold the file, the file stays open and the pool's mark is not restored.
+// Reads the script through cfile into temp_mempool and runs it (chunk name: the name as given). Original bug (fixed
+// below): when the pool could not hold the file, the file stayed open and the pool's mark was not restored.
 static bool load_script_internal(const char* filename, lua_State* lua_state, mempool_base* temp_mempool)
 {
     if (filename == NULL || lua_state == NULL || temp_mempool == NULL)
@@ -106,6 +106,8 @@ static bool load_script_internal(const char* filename, lua_State* lua_state, mem
     char* buffer = (char*)temp_mempool->alloc(size, 0);
     if (buffer == NULL)
     {
+        cf_close(p_cfile); // Deviation (OpenRFG): closed and restored
+        temp_mempool->restore_to_mark(mark);
         return false;
     }
     temp_mempool->lock();

@@ -605,9 +605,10 @@ static void humb_process_bink_video()
         Mb_info.mempool_mark = (int)Interface_mempool.mark();
         float scalar = 1.0f;
         audiolib_system_get_volume_scalar(4, &scalar); // Magic number: the volume category the asm passes.
-        // Original bug, kept: every new play scales the stored volume again.
-        Mb_info.bink_volume = Mb_info.bink_volume * scalar;
-        Mb_info.bink_handle = video_player_play(Mb_info.bink_filename, VPM_ONCE, Mb_info.bink_position.x, Mb_info.bink_position.y, Mb_info.bink_size.x, Mb_info.bink_size.y, Mb_info.bink_volume, true, humb_stop_callback, &Interface_mempool, nullptr, nullptr, 0, false, false);
+        // Original bug (fixed below): every new play scaled the stored volume again.
+        // Deviation (OpenRFG): scale a copy, so the stored volume stays as set.
+        const float play_volume = Mb_info.bink_volume * scalar;
+        Mb_info.bink_handle = video_player_play(Mb_info.bink_filename, VPM_ONCE, Mb_info.bink_position.x, Mb_info.bink_position.y, Mb_info.bink_size.x, Mb_info.bink_size.y, play_volume, true, humb_stop_callback, &Interface_mempool, nullptr, nullptr, 0, false, false);
         Mb_info.total_frames = video_player_get_total_frames(Mb_info.bink_handle);
         Mb_info.mb_state = MBS_PLAYING;
         if (Mb_info.bink_handle == 0)
@@ -664,10 +665,14 @@ static void hud_ui_mission_briefing_add_mission_line_info(const char* mb_name, c
     {
         return;
     }
+    if (Mb_info.mission_line_infos.full())
+    {
+        return; // Deviation (OpenRFG): no slot left.
+    }
     const int index = Mb_info.mission_line_infos.size();
     farray<human_voice_persona*,150> personas;
     Mb_info.mission_line_infos.add(mission_briefing_line_info());
-    // Original bug, kept: with the 40 slots full, add reports an error and these write past the array.
+    // Original bug (fixed above): with the 40 slots full, add reported an error and these wrote past the array.
     mission_briefing_line_info& info = Mb_info.mission_line_infos[index];
     strncpy_safe(info.mission_name, mb_name, 0x40);
     strncpy_safe(info.mission_description, mb_desc, 0x40);
@@ -786,8 +791,10 @@ bool hud_ui_mission_briefing_init_lines(const char* tbl_file)
                 col.green = green;
                 col.blue = blue;
             }
-            // Original bug, kept: a line with no Line or Persona element reads through null.
-            lines.add(mission_briefing_line(start_frame, line_name->text, persona->text, pause, col));
+            // Original bug (fixed below): a line with no Line or Persona element read through null.
+            if (line_name != nullptr && persona != nullptr) { // Deviation (OpenRFG): skip such a line
+                lines.add(mission_briefing_line(start_frame, line_name->text, persona->text, pause, col));
+            }
         }
         int loop_frames = 0;
         value = xml_find(entry, cMission_briefing_loop_frames);

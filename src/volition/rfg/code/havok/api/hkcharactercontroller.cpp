@@ -742,9 +742,9 @@ void MyCharacterListener::processConstraintsCallback(const hkpCharacterProxy* pr
                 }
             }
         }
-        // Original bug kept: hp is dereferenced here (and below) without a check; the listener's human exists
+        // Original bug (fixed below): hp was dereferenced here (and below) without a check; the listener's human exists
         // whenever a proxy integrates.
-        if (hk_cc_dot3(sci.m_velocity, sci.m_velocity) > 0.25f)
+        if (hp != nullptr && hk_cc_dot3(sci.m_velocity, sci.m_velocity) > 0.25f) // Deviation (OpenRFG): null check
         {
             hp->hflags.external_force_applied = 1;
         }
@@ -752,7 +752,7 @@ void MyCharacterListener::processConstraintsCallback(const hkpCharacterProxy* pr
         {
             object* wall = object_from_world_obj(body);
             const bool skip = wall != nullptr && (wall->get_obj_type() == OT_ZONE || (wall->get_obj_type() == OT_MOVER && (((object_mover*)wall)->gameplay_props->chunk_flags & 0x10000) != 0));
-            if (!skip && (double)0.1f > (double)hk_cc_dot3(body->getLinearVelocity(), body->getLinearVelocity()) && object_is_player(hp))
+            if (!skip && hp != nullptr && (double)0.1f > (double)hk_cc_dot3(body->getLinearVelocity(), body->getLinearVelocity()) && object_is_player(hp))
             {
                 vector cn(sci.m_plane(0), sci.m_plane(1), sci.m_plane(2));
                 if (Rfg_camera.real_orient.fvec.copy_flatten_normalize() * cn < -0.4f) // 0xBFD99999A0000000
@@ -761,8 +761,8 @@ void MyCharacterListener::processConstraintsCallback(const hkpCharacterProxy* pr
                     pp->cover_collision_normal = cn;
                     pp->cover_collision_normal.flatten_normalize_safe();
                     hp->hflags.check_for_cover = 1;
-                    // Original bug kept in spirit: the binary reads the wall's sub_type even when no object was found
-                    // (a null read); here a missing object counts as not a vehicle (openrfg_lean_check_guarded).
+                    // Original bug (fixed below): the binary read the wall's sub_type even when no object was found
+                    // (a null read); a missing object counts as not a vehicle (openrfg_lean_check_guarded).
                     pp->pflags.cover_against_vehicle = (wall != nullptr && wall->get_sub_type() == 4) ? 1 : 0;
                 }
             }

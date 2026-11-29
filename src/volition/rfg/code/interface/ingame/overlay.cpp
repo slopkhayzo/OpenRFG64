@@ -89,10 +89,10 @@ bool overlay_is_open(const ovl_base* op)
 }
 
 // 0x008AA7A0
-// Original bug kept: reads elt[-1] with an empty stack.
+// Original bug (fixed below): read elt[-1] with an empty stack.
 bool overlay_is_top(const ovl_base* op)
 {
-    return op == Overlay_stack[Overlay_stack.size() - 1];
+    return Overlay_stack.size() > 0 && op == Overlay_stack[Overlay_stack.size() - 1]; // Deviation (OpenRFG): empty stack has no top
 }
 
 // 0x008BF4A0

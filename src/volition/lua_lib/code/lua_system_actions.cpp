@@ -195,14 +195,18 @@ static int thread_kill(lua_State* lua_state)
 
 // 0x00C32170 (:583)
 // thread_new(function name, up to 19 arguments): a thread in the current thread's root state and context, run at once.
-// Returns its handle, or 0xFFFF once it has ended (or could not start). Original bug kept: called outside a script
-// thread, the missing current thread is dereferenced.
+// Returns its handle, or 0xFFFF once it has ended (or could not start). Original bug (fixed below): called outside a
+// script thread, the missing current thread was dereferenced.
 static int thread_new(lua_State* lua_state)
 {
     const int num_args = lua_gettop(lua_state);
     int pos = first_arg_pos(lua_state, 20);
     const char* func_name = lua_get_arg<const char*>(lua_state, pos, true, NULL);
     lua_thread* current = lua_get_current_thread();
+    if (current == NULL)
+    {
+        return lua_add_return<unsigned short>(0xFFFF, lua_state); // Deviation (OpenRFG): no thread to start from.
+    }
     lua_thread* t = new_thread_internal(func_name, NULL, false, false, current->root_state);
     if (t != NULL)
     {

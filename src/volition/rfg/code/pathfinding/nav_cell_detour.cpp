@@ -2908,8 +2908,11 @@ static void ncd_add_impassable_nav_cells_for_compound_hull(const compound_hull* 
             if (handle != start_navcell_handle && handle != stop_navcell_handle) {
                 vector verts[3];
                 nav_cell_get_all_verts(ref->ncp, verts[0], verts[1], verts[2]);
-                // Original bug kept: the source loops over three vertices, but only the first is tested.
+                // Original bug (fixed below): the source loops over three vertices, but only the first was tested.
                 bool impassable = nav_cell_detour_is_point_in_compound_hull(vector2(verts[0].x, verts[0].z), cmp_hull);
+                for (int v = 1; v < 3 && !impassable && !Multiplayer; v++) { // Deviation (OpenRFG): every vertex (single player)
+                    impassable = nav_cell_detour_is_point_in_compound_hull(vector2(verts[v].x, verts[v].z), cmp_hull);
+                }
                 if (!impassable) {
                     // A cell with two open edges running into the hull is cut off too.
                     int num_entering = 0;

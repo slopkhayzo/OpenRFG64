@@ -683,9 +683,19 @@ static void search_parameters_set_travel(cover_search_parameters& params, const 
     }
     params.range_penalty = 5.0f;
     params.max_travel_cost = max_dist;
-    // Original bug kept: preprocess has not set initial_target_dist yet, so this reads an uninitialized stack float. The
-    // parameter is clamped, so the search distance is scaled by anything from 1 to 1.5 (10 to 40 metres was meant).
-    params.max_travel_cost = fl_parameter(params.initial_target_dist, 10.0f, 40.0f, 1.0f, 1.5f, true) * params.max_travel_cost;
+    // Deviation (OpenRFG): rfg.exe reads initial_target_dist here before preprocess sets it, an uninitialized stack float,
+    // so the search distance was scaled by anything from 1 to 1.5 at random. Here the scale comes from the distance to
+    // the target (or the first target position) as meant: 1 at 10 m or less, up to 1.5 at 40 m or more.
+    float target_dist = 25.0f;
+    if (params.target != nullptr)
+    {
+        target_dist = vec_dist(params.target->pos, attacker->pos);
+    }
+    else if (params.target_positions.size() > 0)
+    {
+        target_dist = vec_dist(params.target_positions[0], attacker->pos);
+    }
+    params.max_travel_cost = fl_parameter(target_dist, 10.0f, 40.0f, 1.0f, 1.5f, true) * params.max_travel_cost;
     params.max_collect_dist = params.max_travel_cost * 0.6f;
 }
 

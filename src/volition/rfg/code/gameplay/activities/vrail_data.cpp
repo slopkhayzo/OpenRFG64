@@ -120,8 +120,8 @@ bool vehicle_rail_definition::load(xml_element* xml_root)
             return false;
         }
         element = xml_find(entry, "vehicle_group");
-        // Original bug kept: tests the entry, not the tag, so a missing vehicle_group reads through null.
-        if (entry == nullptr)
+        // Original bug (fixed below): tested the entry, not the tag, so a missing vehicle_group read through null.
+        if (element == nullptr) // Deviation (OpenRFG): the tag
         {
             return false;
         }

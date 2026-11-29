@@ -300,7 +300,8 @@ void turret_info_read_table(bool reload, int dlc_id)
             num_dlc_infos = count;
             if (count > MAX_DLC_TURRET_INFOS)
             {
-                // Original bug kept: the too large table is skipped without xml_table_close.
+                // Original bug (fixed below): the too large table was skipped without xml_table_close.
+                xml_table_close(root); // Deviation (OpenRFG): closed
                 return;
             }
         }

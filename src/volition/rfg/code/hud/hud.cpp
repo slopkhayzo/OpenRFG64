@@ -231,9 +231,9 @@ static void parse_hud_data(xml_element* root, const char* ratio_string)
 {
     xml_element* cluster = hud_parse_offset(root, ratio_string, "HUD", &Hud_x_position, &Hud_y_position, false);
     xml_element* slots = xml_table_find_opt(cluster, "BitmapSlots");
-    // Original bug kept: no check against the 4 entries of Hud_slots.
+    // Original bug (fixed below): no check against the 4 entries of Hud_slots.
     hud_display_slot* slot = Hud_slots;
-    for (xml_element* part = xml_table_find_opt(slots, "Part"); part != nullptr; part = xml_table_find_next(slots, part, "Part"))
+    for (xml_element* part = xml_table_find_opt(slots, "Part"); part != nullptr && slot < Hud_slots + 4; part = xml_table_find_next(slots, part, "Part")) // Deviation (OpenRFG): bounded
     {
         xml_table_get_opt_int(slot->x, part, "XOffset");
         xml_table_get_opt_int(slot->y, part, "YOffset");
@@ -262,14 +262,17 @@ static void parse_recruit_data(xml_element* root, const char* ratio_string)
     xml_element* cluster = hud_parse_offset(root, ratio_string, "Recruit", &Recruit_x_position, &Recruit_y_position, true);
     xml_element* slots = xml_table_find_opt(cluster, "BitmapSlots");
     xml_element* part = xml_table_find_opt(slots, "Part");
-    // Original bug kept: the first part is read without a check.
+    // Original bug (fixed below): the first part was read without a check.
+    if (part == nullptr) {
+        return; // Deviation (OpenRFG): no parts, nothing to read.
+    }
     xml_table_get_opt_int(Recruit_slot.x, part, "XOffset");
     xml_table_get_opt_int(Recruit_slot.y, part, "YOffset");
     xml_table_get_opt_float(Recruit_slot.scale, part, "Scale");
     xml_table_get_opt_float(Recruit_slot.alpha, part, "Alpha");
-    // Original bug kept: no check against the 6 entries of Follower_slots.
+    // Original bug (fixed below): no check against the 6 entries of Follower_slots.
     follower_slot* follower = Follower_slots;
-    for (part = xml_table_find_next(slots, part, "Part"); part != nullptr; part = xml_table_find_next(slots, part, "Part"))
+    for (part = xml_table_find_next(slots, part, "Part"); part != nullptr && follower < Follower_slots + 6; part = xml_table_find_next(slots, part, "Part")) // Deviation (OpenRFG): bounded
     {
         xml_table_get_opt_int(follower->slot.x, part, "XOffset");
         xml_table_get_opt_int(follower->slot.y, part, "YOffset");

@@ -407,7 +407,9 @@ void vehicle_ai_set_ignore_lanes(vehicle_ai* vai, bool ignore_lanes); // 0x00BC5
 bool vehicle_ai_is_vehicle_stuck(vehicle_ai* vai); // 0x00BC5520 (:5421)
 void vehicle_ai_force_enter_stuck(vehicle* vp); // 0x00BC5560 (:5431)
 bool maybe_exit_on_extended_stuck(vehicle* vp); // 0x00BC55D0 (:5449)
-bool vehicle_ai_process_stuck(vehicle* vp, bool allow_enter_stuck); // 0x00BCDEF0 (:5496)
+bool vehicle_ai_process_stuck(vehicle* vp, bool allow_enter_stuck);
+// OpenRFG (single player only): true once after a stuck vehicle has backed up, when its path should be found again.
+bool openrfg_vehicle_ai_take_unstuck_repath(const vehicle* vp); // 0x00BCDEF0 (:5496)
 void vehicle_ai_call_exit_state(vehicle_ai* vai, vehicle_ai_state state); // 0x00BC55E0 (:6007)
 bool vehicle_ai_is_scripted_unstoppable_vehicle(const vehicle* vp); // 0x00BC5600 (:6018)
 void notify_vehicle_vehicle_contact_started(vehicle* vp1, vehicle* vp2); // 0x00BC5610 (:6047)

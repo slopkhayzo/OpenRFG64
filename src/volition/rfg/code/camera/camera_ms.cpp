@@ -28,10 +28,10 @@ void camera_ms_process(float step_time, bool last_step_of_frame)
     vector rvec;
     if ((float)(ms.num_knots - 1) <= u)
     {
-        // Original bug kept: the end reads knot num_knots, one past the last one set.
-        Rfg_camera.ideal_pos = ms.pos_knots[ms.num_knots];
-        fvec = ms.fvec_knots[ms.num_knots];
-        rvec = ms.rvec_knots[ms.num_knots];
+        // Original bug (fixed below): the end read knot num_knots, one past the last one set.
+        Rfg_camera.ideal_pos = ms.pos_knots[ms.num_knots - 1]; // Deviation (OpenRFG): the last knot
+        fvec = ms.fvec_knots[ms.num_knots - 1];
+        rvec = ms.rvec_knots[ms.num_knots - 1];
     }
     else
     {

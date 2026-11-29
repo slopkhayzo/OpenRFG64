@@ -800,8 +800,9 @@ bool hud_ui_activity_complete_start(activity_modes mode, bool complete)
         Ac_info.activity_type = LAR_ACTIVITY_AREA_DEFENSE;
         break;
     default:
-        // Original bug, kept: any other mode keeps the previous activity's type.
+        // Original bug (fixed below): any other mode kept the previous activity's type.
         keen::debug::nativePrintArgs("Int3 critical function at %s(%d)\n", __FILE__, __LINE__);
+        Ac_info.activity_type = LAR_MISSION_ACTIVITY_INVALID; // Deviation (OpenRFG): no stale type
         break;
     }
     Ac_info.skip_callback = false;

@@ -272,15 +272,15 @@ void hud_ui_satellite_process_info()
     item = vint_data_item::find(AVMHeaderUpdate_handle);
     if (item != nullptr && mission_is_active())
     {
-        char description[64]; // Original bug kept: not initialized, and sent as it is without a description.
+        char description[64] = {}; // Original bug (fixed here): not initialized, and sent as it is without a description.
         char caption[64];
         const char* mission_description = mission_get_description();
         if (mission_description != nullptr)
         {
-            keen::formatString(description, sizeof(description), mission_description); // Original: as a format string.
+            keen::formatString(description, sizeof(description), "%s", mission_description); // Deviation (OpenRFG): not as a format string.
         }
         // rfg.exe reads Activity_set.m_mission_caption (0x01667014, ui_document_hud_missions.cpp's) inline.
-        keen::formatString(caption, sizeof(caption), hud_ui_missions_get_objective()); // Original: as a format string.
+        keen::formatString(caption, sizeof(caption), "%s", hud_ui_missions_get_objective()); // Deviation (OpenRFG): not as a format string.
         item->set_element(0, vint_variant((const char*)description));
         item->set_element(1, vint_variant((const char*)caption));
     }

@@ -224,8 +224,8 @@ void tool_tips_queue_process(float dtime)
         const bool pause_ok = !game_is_paused() || flags.run_paused;
         const bool state_ok = (gameseq_get_pending_state() == GS_NONE && gameseq_get_state() == GS_GAMEPLAY) || flags.run_paused;
         const bool dialogue_ok = dialogue_manager_get_num_dialogues(DIALOGUE_PRIORITY_UNDEFINED) == 0 || Dialogue_just_finished != 0 || flags.run_paused || !flags.pause_game;
-        // Original bug kept: the player is not checked here.
-        const bool scope_ok = !player_is_scoped(pp) && !(pp->previous_zoom_state == PZS_SCOPE && camera_view_current_transition_time_left() != 0);
+        // Original bug (fixed below): the player was not checked here.
+        const bool scope_ok = pp != nullptr && !player_is_scoped(pp) && !(pp->previous_zoom_state == PZS_SCOPE && camera_view_current_transition_time_left() != 0);
         if (pause_ok && state_ok && dialogue_ok && scope_ok && instance->delay_before_displaying.elapsed() && (Utility_doc_handle == -1 || Message_box_info_set.msgbox_info_pool.get_count(0) == 0) && !human_is_dead(player_handle))
         {
             tool_tip_base_data* tip = instance->base_tool_tip;
@@ -441,8 +441,8 @@ void ui_tool_tip_process_info()
     {
         icon = instance->override_icon;
     }
-    // Original bug kept: the duration is already in seconds here, divided again.
-    float duration = tip->duration / 1000.0f;
+    // Original bug (fixed below): the duration is already in seconds here, and was divided again.
+    float duration = tip->duration; // Deviation (OpenRFG): seconds, as parsed
     const char* animation = tip->animation != nullptr ? tip->animation : cEmptystring_uitips;
     bool show_resume = false;
     if (tip->flags.pause_game)
@@ -469,9 +469,10 @@ void ui_tool_tip_process_info()
         wcsncpy(press_start, localization_get_display_string_req("HM_PRESS_START", nullptr), 0x80);
         const wchar_t* src = press_start;
         wchar_t* dst = replaced;
-        // Original bug kept: the loop counts source characters but a replacement skips 19 of them at one count, so it
-        // copies on past the terminator (the zeros wcsncpy left) for as many characters as were skipped.
-        for (int i = 0; i < (int)wcslen(press_start); i++)
+        // Original bug (fixed below): the loop counted source characters but a replacement skips 19 of them at one count,
+        // so it copied on past the terminator (the zeros wcsncpy left) for as many characters as were skipped.
+        press_start[0x7F] = L'\0';
+        while (*src != L'\0' && dst < replaced + 0x7F - 23) // Deviation (OpenRFG): up to the terminator, room for a replacement
         {
             if (_v_strnicmp(src, L"[button:menu_start]", 0x13) == 0)
             {

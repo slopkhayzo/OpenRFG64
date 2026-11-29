@@ -665,10 +665,10 @@ namespace keen
         }
 
         // 0x00C747B0 (:1002)
-        // Original bug kept: id 16 passes the check (one past the table).
+        // Original bug (fixed below): id 16 passed the check (one past the table).
         bool isControllerConnected(const InputSystem* pInputSystem, uint32 controllerId)
         {
-            if (controllerId > 0x10u)
+            if (controllerId >= 0x10u) // Deviation (OpenRFG): ">="
             {
                 return false;
             }

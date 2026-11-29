@@ -228,7 +228,12 @@ static cover_node* find_attack_defensive_cover_node(const npc* np, const human* 
         {
             node = nullptr;
         }
-        // Original bug kept: a handle that no longer resolves leaves node null, and the next line reads through it.
+        // Deviation (OpenRFG): rfg.exe reads through node when the handle no longer resolves (or is not a cover node);
+        // such a node is skipped.
+        if (node == nullptr)
+        {
+            continue;
+        }
         if ((float)min_target_dist <= vec_dist(node->pos, target->pos))
         {
             const float node_dist_sq = vec_dist_squared(np->pos, node->pos);

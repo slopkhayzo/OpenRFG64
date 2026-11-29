@@ -79,7 +79,7 @@ public:
     const unsigned int get_size() const; // 0x0045BB50 (.h:134)
     // <unsigned char> 0x004675E0, <int> 0x00467710, <unsigned __int64> 0x00467660, <unsigned short> 0x00467760,
     // <float> 0x00467610, <unsigned int> 0x00467590 (.h:140). Original bug kept: the end test is inclusive, so a
-    // value that ends exactly at the end of the buffer cannot be read.
+    // value that ends exactly at the end of the buffer cannot be read (it only refuses a value, never over-reads).
     template<typename T>
     bool get_data(T& _out)
     {

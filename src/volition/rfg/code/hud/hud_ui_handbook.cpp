@@ -363,7 +363,7 @@ int hud_ui_handbook_count_children(handbook_node* root, int cur_count)
 }
 
 // 0x00847380 (:423)
-// Original bug, kept: only the direct children are tested for being unlocked; their descendants always count.
+// Original bug (fixed below): only the direct children were tested for being unlocked; their descendants always counted.
 int hud_ui_handbook_count_viewable_children(handbook_node* root, int cur_count)
 {
     if (root == nullptr)
@@ -372,7 +372,7 @@ int hud_ui_handbook_count_viewable_children(handbook_node* root, int cur_count)
     }
     for (handbook_node* child = root->child; child != nullptr; child = child->next)
     {
-        cur_count += hud_ui_handbook_count_children(child, 0);
+        cur_count += hud_ui_handbook_count_viewable_children(child, 0); // Deviation (OpenRFG): descendants tested too
         if (child->unlock_number >= 0)
         {
             cur_count++;
@@ -655,8 +655,8 @@ void hud_ui_handbook_load_table_data()
         handbook_node* node = Handbook_node_pool.alloc(0);
         if (node == nullptr)
         {
-            // Original bug, kept: a full pool returns without closing the table.
-            return;
+            // Original bug (fixed below): a full pool returned without closing the table.
+            break; // Deviation (OpenRFG): leave the loop so the table is closed
         }
         if (hud_ui_handbook_parse_entry(entry, parent->name, node))
         {
@@ -986,10 +986,11 @@ static void hud_ui_handbook_process_video()
         Bink_info.mempool_mark = Bink_cpu_mempool->mark();
         float scalar = 1.0f;
         audiolib_system_get_volume_scalar(4, &scalar); // Magic number: the volume category the asm passes.
-        // Original bugs, kept: a video with no line info reads through null here, and each play scales the table's stored
-        // volume again.
-        Bink_info.line_info->bink_video_volume = Bink_info.line_info->bink_video_volume * scalar;
-        Bink_info.handle = video_player_play(Bink_info.filename, VPM_ONCE, Bink_info.position.x, Bink_info.position.y, Bink_info.size.x, Bink_info.size.y, Bink_info.line_info->bink_video_volume, true, hud_ui_handbook_video_stop_callback, Bink_gpu_mempool, Bink_cpu_mempool, Bink_cpu_mempool, 0, false, false);
+        // Original bugs (fixed below): a video with no line info read through null here, and each play scaled the table's
+        // stored volume again.
+        // Deviation (OpenRFG): scale a copy (full volume without line info), so the stored volume stays as set.
+        const float play_volume = (Bink_info.line_info != nullptr ? Bink_info.line_info->bink_video_volume : 1.0f) * scalar;
+        Bink_info.handle = video_player_play(Bink_info.filename, VPM_ONCE, Bink_info.position.x, Bink_info.position.y, Bink_info.size.x, Bink_info.size.y, play_volume, true, hud_ui_handbook_video_stop_callback, Bink_gpu_mempool, Bink_cpu_mempool, Bink_cpu_mempool, 0, false, false);
         Bink_info.num_frames = video_player_get_total_frames(Bink_info.handle);
         Bink_info.state = BINK_STATE_PLAYING;
         int depth;

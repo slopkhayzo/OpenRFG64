@@ -610,8 +610,8 @@ static void fsm_determine_zones_to_load()
         }
         else if (Fs_info.world_extents_bbox.max.z < start_z + 3066.0f)
         {
-            // Original bug, kept: the limit is 2810.5 where the test uses 3066 (a half zone less).
-            start_z = Fs_info.world_extents_bbox.max.z - 2810.5f;
+            // Original bug (fixed below): the limit was 2810.5 where the test uses 3066 (a half zone less).
+            start_z = Fs_info.world_extents_bbox.max.z - 3066.0f; // Deviation (OpenRFG): the limit the test uses
         }
         for (int z = 0; z < 3066; z += 511)
         {
@@ -2178,12 +2178,14 @@ static void fsm_process_data_item_highlight(bool exiting)
                 object_delivery_node* node = World.object_from_handle<object_delivery_node>(highlight.m_act_handle);
                 if (node != nullptr && node->get_delivery_def() != nullptr)
                 {
-                    // Original bug, kept: get_best_time's bool is not read, and when it does not write the time this is
-                    // the slot get_activity_rewards just wrote, the salvage.
-                    unsigned int best_time = (unsigned int)salvage;
-                    node->get_best_time(best_time);
+                    // Original bug (fixed below): get_best_time's bool was not read, and when it did not write the time
+                    // this was the slot get_activity_rewards just wrote, the salvage.
+                    unsigned int best_time = 0;
+                    const bool has_best_time = node->get_best_time(best_time);
                     const int par_time = node->get_delivery_def()->par_time;
-                    fsm_append_time_line(text, "ACT_GEXPRESS_RESULTS_BEST_TIME", best_time);
+                    if (has_best_time) { // Deviation (OpenRFG): no best time line without one
+                        fsm_append_time_line(text, "ACT_GEXPRESS_RESULTS_BEST_TIME", best_time);
+                    }
                     fsm_append_time_line(text, "ACT_GEXPRESS_RESULTS_PAR_TIME", (unsigned int)par_time);
                 }
             }
@@ -2283,7 +2285,11 @@ static void fsm_process_mission_info(unsigned int district_handle)
             const vint_variant_type types[4] = {VINT_PROP_TYPE_INT, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_BOOL, VINT_PROP_TYPE_BOOL};
             item->set_template(types, 4);
         }
-        // Original bug, kept: more than 6 missions in a district run off data_group_items, and a null item is not tested.
+        // Original bug (fixed below): more than 6 missions in a district ran off data_group_items, and a null item was not
+        // tested.
+        if (item == nullptr || Fs_info.num_data_group_items >= 6) { // Deviation (OpenRFG): bounded, null checked
+            continue;
+        }
         Fs_info.data_group_items[Fs_info.num_data_group_items] = item;
         Fs_info.num_data_group_items++;
         number++;
@@ -2784,8 +2790,9 @@ void fullscreen_map_init_streaming_info()
     // Magic numbers: larger than any world position, so the first zone sets them.
     Fs_info.world_extents_bbox.min.set(10000000.0f, 10000000.0f, 10000000.0f);
     Fs_info.world_extents_bbox.max.set(-10000000.0f, -10000000.0f, -10000000.0f);
-    // Original bug, kept: the territory name is passed as the format string.
-    _snprintf_safe(Fs_info.territory_name, 0x20, World.get_territory_name());
+    // Original bug (fixed below): the territory name was passed as the format string.
+    // Deviation (OpenRFG): pass it through "%s".
+    _snprintf_safe(Fs_info.territory_name, 0x20, "%s", World.get_territory_name());
     char container_name[128];
     for (int grid_x = 0; grid_x < 16; grid_x++)
     {

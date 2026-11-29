@@ -5,7 +5,7 @@
 // columns are the total and the three rounds. Retrieval runs through multi_core_platform_scoreboard_* with a loading box
 // up, out of a 1 MB pool of level memory the state owns while it is up. Derived from ui_document_mp_scoreboard.cpp.
 //
-// Original bugs kept (commented): compare results are not a consistent ordering for a player on equal rank; a board change
+// Original bugs (the sort, the handle and the endless board cycle fixed; the rest kept, commented): compare results are not a consistent ordering for a player on equal rank; a board change
 // ignores the filter passed in; the board cycle steps map indices modulo the number of challenge modes and loops forever
 // when no map has a challenge; the board entered with is chosen by map index, a cycled one by leaderboard id; a failed
 // data item create reuses the previous handle.
@@ -286,8 +286,8 @@ static int sort_friends_wcsco(const void* entry1p, const void* entry2p)
     {
         if (entry2->rank > 0)
         {
-            // Original bug: an equal rank compares as greater both ways, not a consistent ordering for qsort.
-            return entry2->rank <= entry1->rank ? 1 : -1;
+            // Original bug (fixed below): an equal rank compared as greater both ways, not a consistent ordering for qsort.
+            return entry1->rank == entry2->rank ? 0 : (entry2->rank < entry1->rank ? 1 : -1); // Deviation (OpenRFG): equal ranks compare equal
         }
         return -1;
     }
@@ -439,10 +439,10 @@ static void process_stats_request_wcsco()
 // 0x008C8750 (:643)
 static void scoreboard_load_global_data_items_wcsco()
 {
-    // Original bug: a failed create keeps the previous item's handle (0 for the first).
-    unsigned int handle = 0;
+    // Original bug (fixed below): a failed create kept the previous item's handle (0 for the first).
     for (int i = 0; i < 6; i++)
     {
+        unsigned int handle = 0; // Deviation (OpenRFG): per item
         vint_data_item* item = vint_data_item::create_new(Menu_data_item_names_wcsco[i]);
         if (item != nullptr)
         {
@@ -490,7 +490,10 @@ static void scoreboard_load_global_data_items_wcsco()
             handle = item->get_handle();
         }
         Mp_match_scoreboard_info_wcsco.data_item_handles[i] = (int)handle;
-        ui_add_data_item(Mp_match_scoreboard_info_wcsco.doc_handle, (int)handle);
+        if (handle != 0) // Deviation (OpenRFG): only a created item
+        {
+            ui_add_data_item(Mp_match_scoreboard_info_wcsco.doc_handle, (int)handle);
+        }
     }
 }
 
@@ -988,7 +991,7 @@ static void wc_scoreboard_process_loaded()
         // The next map with a challenge. Original bugs: map indices are stepped modulo the number of challenge modes, and
         // the loop never ends when no map has a challenge.
         int scoreboard = (Current_wc_scoreboard + 1) % num_modes;
-        while (wrecking_crew_get_map_challenge_id(scoreboard) == -1)
+        for (int tries = 0; tries < num_modes && wrecking_crew_get_map_challenge_id(scoreboard) == -1; tries++) // Deviation (OpenRFG): ends
         {
             scoreboard = (scoreboard + 1) % num_modes;
         }
@@ -1001,7 +1004,7 @@ static void wc_scoreboard_process_loaded()
     else if (cycle_left)
     {
         int scoreboard = (Current_wc_scoreboard + num_modes - 1) % num_modes;
-        while (wrecking_crew_get_map_challenge_id(scoreboard) == -1)
+        for (int tries = 0; tries < num_modes && wrecking_crew_get_map_challenge_id(scoreboard) == -1; tries++) // Deviation (OpenRFG): ends
         {
             scoreboard = (num_modes - 1 + scoreboard) % num_modes;
         }

@@ -1685,8 +1685,9 @@ void vint_document::parse_xml_resolution_property_set(xml_element* _root, const 
             }
             else if (v_strnicmp(type, "color", 5) == 0)
             {
-                // Original bug kept: the parse never advances through a non-empty value (it loops for ever); an
-                // empty one is black, and the red and green parts would have been dropped anyway
+                // Original bug (fixed below): the parse never advanced through a non-empty value (it looped for ever);
+                // an empty one is black, and the red and green parts were dropped.
+                // Deviation (OpenRFG): "r,g,b" in 0..1 is read part by part.
                 color c;
                 c.red = 0;
                 c.green = 0;
@@ -1694,23 +1695,27 @@ void vint_document::parse_xml_resolution_property_set(xml_element* _root, const 
                 char part[32] = {};
                 unsigned int len = 0;
                 int index = 0;
-                if (string[0] != '\0')
+                for (const char* s = string; *s != '\0'; ++s)
                 {
-                    for (;;)
+                    if (*s != ',')
                     {
-                        if (string[0] != ',')
+                        if (len < sizeof(part) - 1)
                         {
-                            part[len++] = string[0];
-                            continue;
+                            part[len++] = *s;
                         }
-                        if (index == 0 || index == 1)
-                        {
-                            atof(part);
-                        }
-                        ++index;
-                        len = 0;
-                        memset(part, 0, sizeof(part));
+                        continue;
                     }
+                    if (index == 0)
+                    {
+                        c.red = (unsigned char)(int)((double)(float)atof(part) * 255.0);
+                    }
+                    else if (index == 1)
+                    {
+                        c.green = (unsigned char)(int)((double)(float)atof(part) * 255.0);
+                    }
+                    ++index;
+                    len = 0;
+                    memset(part, 0, sizeof(part));
                 }
                 // x87 truncation
                 c.blue = (unsigned char)(int)((double)(float)atof(part) * 255.0);

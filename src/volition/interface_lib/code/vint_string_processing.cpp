@@ -108,8 +108,8 @@ vint_render_data_color& vint_text_parse_status::color()
 // 0x00466980 (:124)
 void vint_text_parse_status::format_push()
 {
-    // Original bug kept: at depth 15 the copy goes one entry past the stack (into format_depth's place, 0x1B0).
-    if (format_depth < 16)
+    // Original bug (fixed below): at depth 15 the copy went one entry past the stack (into format_depth's place, 0x1B0).
+    if (format_depth < 15) // Deviation (OpenRFG): the copy stays in the stack
     {
         format_stack[format_depth + 1] = format_stack[format_depth];
     }

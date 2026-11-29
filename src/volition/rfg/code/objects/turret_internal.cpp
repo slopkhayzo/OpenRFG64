@@ -1490,8 +1490,9 @@ void turret_physics_play_alt_effect(turret_physics* physics, const turret* tp, c
     vector pos;
     matrix orient;
     vp->get_tag_world_coords(alt_tag, pos, &orient, nullptr, nullptr);
-    // Original bug kept: the secondary weapon plays the primary's effect (its own only decides whether one plays).
-    effects_play(tp->t_info->primary_alt_fire_effect, pos, orient, false, vp->get_handle(), alt_tag, 0xFFFFFFFF, 1.0f, false, EFFECTS_CATEGORY_NONE);
+    // Original bug (fixed below): the secondary weapon played the primary's effect (its own only decided whether one played).
+    // Deviation (OpenRFG): play the effect chosen above.
+    effects_play(effect, pos, orient, false, vp->get_handle(), alt_tag, 0xFFFFFFFF, 1.0f, false, EFFECTS_CATEGORY_NONE);
 }
 
 // Plays a door cue for doors_moved doors: a single one at the door, several as up to 4 staggered 2D-placed copies at
@@ -1622,8 +1623,9 @@ bool turret_physics_process_door_weapon_unready(turret_physics* physics, const t
         }
         door_index++;
     }
-    // Original bug kept: tests the open cue, then plays the close cue.
-    if (doors_moved != 0 && tp->t_info->door_open_cue_id != -1)
+    // Original bug (fixed below): tested the open cue, then played the close cue.
+    // Deviation (OpenRFG): test the close cue it plays.
+    if (doors_moved != 0 && tp->t_info->door_close_cue_id != -1)
     {
         turret_physics_play_door_cues(tp, tp->t_info->door_close_cue_id, doors_moved, door_pos, 75);
     }

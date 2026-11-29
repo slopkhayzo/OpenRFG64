@@ -53,6 +53,13 @@ static void vehicle_navmesh_path_add_request(const vehicle* vp, int time_offset)
         // over.
         req.request_time.set(0);
     }
+#ifdef OPENRFG_X64
+    else
+    {
+        void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+        openrfg_fail_log("veh-navmesh-req-full", "navmesh pathfind queue full (%d): vehicle 0x%X not queued", MAX_NAVMESH_PATHFIND_REQUESTS, handle);
+    }
+#endif
 }
 
 // 0x00BC7580 (:82)

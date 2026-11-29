@@ -429,17 +429,17 @@ void vint_render_set_color(const color& _color)
 // 0x0046C3D0 (:384)
 void vint_render_get_color(vint_variant_color& _color, float _alpha)
 {
-    // Original bugs kept: the colour is not initialized when there is no get_color callback (rfg.exe: whatever ECX
-    // held), the channels are divided as integers (so 0 or 1), and _alpha is not used.
+    // Original bugs (fixed below): the colour was not initialized when there is no get_color callback (rfg.exe:
+    // whatever ECX held) and the channels were divided as integers (so 0 or 1). _alpha is not used.
     color c;
     *(unsigned int*)&c = 0;
     if (Render_callbacks != nullptr && Render_callbacks->get_color != nullptr)
     {
         Render_callbacks->get_color(c);
     }
-    _color.r = (float)(c.red / 0xFF);
-    _color.b = (float)(c.blue / 0xFF);
-    _color.g = (float)(c.green / 0xFF);
+    _color.r = (float)c.red / 255.0f; // Deviation (OpenRFG): divided as floats
+    _color.b = (float)c.blue / 255.0f;
+    _color.g = (float)c.green / 255.0f;
 }
 
 // 0x00464FC0 (:395)

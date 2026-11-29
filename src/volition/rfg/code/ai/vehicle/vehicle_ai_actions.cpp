@@ -2547,11 +2547,12 @@ ai_results chase_target_with_flying_turret::do_action(npc* np) const
     }
     else
     {
-        // Flyers within 50 m in xz. Original bug kept: the array has 7 entries and the count is not checked.
+        // Flyers within 50 m in xz. Deviation (OpenRFG): rfg.exe does not check the count against the 7 entries and
+        // writes past the array with more flyers around; the first 7 are kept here.
         vector others[7];
         int num_others = 0;
         const int num_flyers = World.get_num_objects<flyer>();
-        for (int i = 0; i < num_flyers; i++)
+        for (int i = 0; i < num_flyers && num_others < 7; i++)
         {
             const flyer* other = World.get_object<flyer>(i);
             if (other != fp && other->flyer_flags.on_ground == 0 && vec_xz_dist_squared(other->pos, own_pos) <= 2500.0f)

@@ -6529,7 +6529,8 @@ void player::ally_squad_reassign_icons(const object_squad* squad) const
 }
 
 // 0x00A9DDC0 (:4355): empties both squads, then drops every other order aimed at the player.
-// Original bug kept: a member handle that no longer names an NPC is never removed, and these loops then never end.
+// Original bug (fixed below): a member handle that no longer named an NPC was never removed, and these loops then never
+// ended. Deviation (OpenRFG): such a handle is dropped from the array, and a pass that removes nothing ends the loop.
 void player::disband_ally_and_escort_squads()
 {
     object_squad* ally_squad = ally_squad_handle != 0xFFFFFFFF ? World.object_from_handle<object_squad>(ally_squad_handle) : nullptr;
@@ -6537,6 +6538,7 @@ void player::disband_ally_and_escort_squads()
     {
         while (ally_squad->member_array.size() > 0)
         {
+            const int before = ally_squad->member_array.size();
             const unsigned int member = ally_squad->member_array[0];
             npc* np = member != 0xFFFFFFFF ? World.object_from_handle<npc>(member) : nullptr;
             if (np != nullptr)
@@ -6547,6 +6549,14 @@ void player::disband_ally_and_escort_squads()
                     np->npc_flags.despawn_npc = 1;
                 }
             }
+            else
+            {
+                ally_squad->member_array.remove(0);
+            }
+            if (ally_squad->member_array.size() >= before)
+            {
+                break;
+            }
         }
     }
     object_squad* escort_squad = escort_squad_handle != 0xFFFFFFFF ? World.object_from_handle<object_squad>(escort_squad_handle) : nullptr;
@@ -6554,6 +6564,7 @@ void player::disband_ally_and_escort_squads()
     {
         while (escort_squad->member_array.size() > 0)
         {
+            const int before = escort_squad->member_array.size();
             const unsigned int member = escort_squad->member_array[0];
             npc* np = member != 0xFFFFFFFF ? World.object_from_handle<npc>(member) : nullptr;
             if (np != nullptr)
@@ -6563,6 +6574,14 @@ void player::disband_ally_and_escort_squads()
                 {
                     np->npc_flags.despawn_npc = 1;
                 }
+            }
+            else
+            {
+                escort_squad->member_array.remove(0);
+            }
+            if (escort_squad->member_array.size() >= before)
+            {
+                break;
             }
         }
     }

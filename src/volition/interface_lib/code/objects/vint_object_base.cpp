@@ -1273,9 +1273,9 @@ bool vint_object_set_property(unsigned int _obj_handle, const char* _prop_name, 
 }
 
 // 0x004793C0 (:1366)
-bool vint_object_get_property(unsigned int _obj_handle, unsigned int _prop_name_crc, vint_variant _value)
+bool vint_object_get_property(unsigned int _obj_handle, unsigned int _prop_name_crc, vint_variant& _value)
 {
-    // Original bug kept: the value is taken by value, so the caller never sees it.
+    // Original bug (fixed): the value was taken by value, so the caller never saw it. // Deviation (OpenRFG): by reference.
     if (_prop_name_crc == 0 || _obj_handle == 0)
     {
         return false;
@@ -1285,22 +1285,21 @@ bool vint_object_get_property(unsigned int _obj_handle, unsigned int _prop_name_
 }
 
 // 0x00479400 (:1381)
-bool vint_object_get_property(unsigned int _obj_handle, const char* _prop_name, vint_variant _value)
+bool vint_object_get_property(unsigned int _obj_handle, const char* _prop_name, vint_variant& _value)
 {
-    // Original bug kept: the value is taken by value (and copied again), so the caller never sees it.
+    // Original bug (fixed): the value was taken by value (and copied again), so the caller never saw it.
+    // Deviation (OpenRFG): by reference, filled in place.
     if (_prop_name == nullptr)
     {
         return false;
     }
-    vint_variant value;
-    value = _value;
     unsigned int name_crc = crc_stri(_prop_name, 0);
     if (name_crc == 0 || _obj_handle == 0)
     {
         return false;
     }
     vint_object_base* o = vint_handle_to_object(_obj_handle);
-    return o != nullptr && o->get_property_value(name_crc, value, 0);
+    return o != nullptr && o->get_property_value(name_crc, _value, 0);
 }
 
 // 0x004608E0 (:1390)

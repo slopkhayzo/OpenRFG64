@@ -80,13 +80,18 @@ static weapon* get_weapon_from_plan(const ai_planner_search_node* next_action)
     {
         return nullptr;
     }
-    object* objp = next_action->action_data.use_target;
-    // Original bug kept: the search never moves to the next node (0x00626B80 jumps to itself), so a next action that has
-    // no weapon hangs here. goto_enemy_to_place_bomb_action's only next action is place_bomb_action, which sets one.
-    while (objp == nullptr || objp->get_obj_type() != OT_ITEM || objp->get_sub_type() != OT_SUB_ITEM_WEAPON)
+    // Deviation (OpenRFG): rfg.exe's search never moves to the next node (0x00626B80 jumps to itself), so a next action
+    // with no weapon hangs the game. goto_enemy_to_place_bomb_action's only next action is place_bomb_action, which sets
+    // one, so this walks the plan and answers null (the caller gives up) where rfg.exe would hang.
+    for (; next_action != nullptr; next_action = next_action->next_node)
     {
+        object* objp = next_action->action_data.use_target;
+        if (objp != nullptr && objp->get_obj_type() == OT_ITEM && objp->get_sub_type() == OT_SUB_ITEM_WEAPON)
+        {
+            return static_cast<weapon*>(objp);
+        }
     }
-    return static_cast<weapon*>(objp);
+    return nullptr;
 }
 
 // 0x00626BA0 (:203). LTCG: np EAX, target ECX, weapon_type on the stack.
@@ -437,7 +442,12 @@ int goto_enemy_to_place_bomb_action::get_cost(ai_action_setup_data&, ai_plan_con
     {
         return -1;
     }
-    const weapon_info* w_info = get_weapon_from_plan(next_action)->w_info;
+    const weapon* plan_weapon = get_weapon_from_plan(next_action);
+    if (plan_weapon == nullptr) // OpenRFG: see get_weapon_from_plan
+    {
+        return -1;
+    }
+    const weapon_info* w_info = plan_weapon->w_info;
     const explosion_info* explosion = w_info->m_ai_explosion_info != nullptr ? w_info->m_ai_explosion_info : w_info->m_explosion_info;
     if (explosion == nullptr)
     {

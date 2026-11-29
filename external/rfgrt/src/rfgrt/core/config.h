@@ -101,6 +101,7 @@ struct Config {
     std::vector<double> gi_terrain_albedo;  // GI.TerrainAlbedo: r, g, b the rays give the terrain where nothing better is
                                             // known (default 0.032, 0.010, 0.002: the soil as the game draws it)
     bool gi_window_tint = true;   // the clear glass tints the sun's light through it, texel by texel (GI.WindowTint)
+    double gi_glass_tint = 1.0;   // OpenRFG64: what is seen through clear glass takes its colour (GI.GlassTint; 0: none)
     bool gi_cloud_shadows = true; // the game's cloud shadows on the sunlight of the GI's hits, the fog and the glass (the
                                   // direct sunlight has them from the game's ClbTexture either way)
     double gi_emissive = 6.0;     // OpenRFG64: the light the solid emitters (rfg-lightsource: lamps, screens) give the rays,
@@ -114,6 +115,7 @@ struct Config {
     // OpenRFG64 GI.Screens: texture names (pieces of them, comma-separated, any case) of screens that give off light
     std::string gi_screens = "screen,monitor,display,metal_wksgj001,metal_wkjhy001";
     double gi_self_lit = 0.5;     // OpenRFG64 GI.SelfLit: materials at least this self-illuminated are emitters too (0: none)
+    double gi_effect_glow = 3.0;  // OpenRFG64: the same for glowing effect surfaces (rfg-vfx-shield, -mask-scroll-a/b, -anim-fade)
     double gi_glow = 0.0;         // the same for the glow halos the rays cross (rfg-vfx-glow, -glow2, -light-cone)
     double gi_rim_light = 0.0;    // the characters' cloth's rim light (a glow along their edges turned from the sun,
                                   // patch/rim_light.h) where the path tracer lights them: 0 none, 1 the game's
@@ -137,6 +139,11 @@ struct Config {
     bool fog_walls = true;         // the froxels' points behind the scene's surfaces left out of their light (a froxel
                                    // across a wall no longer brings the lit fog beyond it into a dark room)
     bool fog_glass = true;         // the plain glass fogged by it at its own depth (patch/glass.h); 0: the game's fog on it
+    // OpenRFG64: dust in the air where the sky is hidden (indoors, under roofs), lit by the sun through the windows and
+    // the grates (light shafts) and dimly by the sky: the share of the light it takes over 10 m (0: none, at most 0.9)
+    double fog_indoor_dust = 0.15;
+    double fog_indoor_dust_light = 1.0;  // how bright that dust shines in the light that reaches it (0 to 10)
+    bool fog_sky_haze = true;  // OpenRFG64 Fog.SkyHaze: the sky fogged as the terrain at the far plane (fog_apply.hlsl)
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)
@@ -162,11 +169,15 @@ struct Config {
     bool refl_enabled = false;
     double refl_length = 100.0;    // the rays' length in metres
     double refl_gloss = 32.0;      // the lobe's exponent around the mirror direction (higher: sharper)
+    // OpenRFG64: each material's lobe exponent is its Specular_Power (0.1..128) times this, 8..1024; 0 every material
+    // Reflections.Gloss (also the fallback: the terrain, what has no Specular_Power)
+    double refl_gloss_scale = 1.0;
     bool refl_glass = true;        // the clear glass reflects (a mirror, Fresnel-weighted; with GI.Glass)
     double refl_glass_f0 = 0.2;    // its reflectance at normal incidence (Schlick's F0: plain glass 0.04, a mirror 1)
     double refl_glass_opacity = 0.8;  // its own lit colour's opacity, times the game's (1: the game's; less: clearer glass)
     int refl_history = 6;          // the most frames averaged
     int refl_filter_radius = 1;    // the spatial filter's radius in pixels
+    double refl_blur_distance = 30.0;  // OpenRFG64: how far (m) a reflected thing is when it is blurred the most (0: none)
 
     // [Lights] shadows for the dynamic lights (render/lights.h), with the core (Host.Mode=3)
     bool lights_enabled = false;   // the visible point and spot lights get ray-traced shadow masks, at t15 for their passes

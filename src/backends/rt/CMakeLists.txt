@@ -24,9 +24,9 @@ add_custom_command(OUTPUT ${OPENRFG_RFGRT_NAMES}
     VERBATIM)
 add_custom_target(rfgrt_names_table ALL DEPENDS ${OPENRFG_RFGRT_NAMES})
 configure_file(rfgrt.ini ${OPENRFG_BACKENDS_OUT}/rfgrt/rfgrt.ini COPYONLY)
-# DLSS Ray Reconstruction (GI.Denoiser=2): the SDK in external/rfgrt/third_party/dlss (out of git: the mod's
-# tools/fetch_dlss.ps1); its runtime goes next to the plugin, where the core looks for it.
-set(OPENRFG_DLSS_RUNTIME ${CMAKE_SOURCE_DIR}/external/rfgrt/third_party/dlss/lib/Windows_x86_64/rel/nvngx_dlssd.dll)
-if(EXISTS ${OPENRFG_DLSS_RUNTIME})
+# DLSS Ray Reconstruction (GI.Denoiser=2): the DLSS SDK cmake/openrfg_sdks.cmake found (in external/rfgrt/third_party/dlss, or
+# next to OpenRFG-main); its runtime goes next to the plugin, where the core looks for it.
+set(OPENRFG_DLSS_RUNTIME "${OPENRFG_DLSS_SDK_RESOLVED}/lib/Windows_x86_64/rel/nvngx_dlssd.dll")  # cmake/openrfg_sdks.cmake
+if(OPENRFG_DLSS_SDK_RESOLVED AND EXISTS ${OPENRFG_DLSS_RUNTIME})
     configure_file(${OPENRFG_DLSS_RUNTIME} ${OPENRFG_BACKENDS_OUT}/rfgrt/nvngx_dlssd.dll COPYONLY)
 endif()

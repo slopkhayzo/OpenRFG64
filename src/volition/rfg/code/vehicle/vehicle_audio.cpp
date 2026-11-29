@@ -276,12 +276,13 @@ void vehicle_audio_engine_update(vehicle* const car)
     }
     ap->play_shift_foley = false;
     player* local = player_get_local_player();
-    // Original bug kept: the shift's play id is stored as the peel's, so gear_shift never plays.
+    // Original bug (fixed below): the shift's play id was stored as the peel's, so gear_shift never played.
+    // Deviation (OpenRFG): store it in gear_shift, and leave the peel's id alone.
     if (local != NULL && human_in_vehicle(local, ap)) {
-        ap->engine_peel = audiolib_cue_play(ap->info->foley_shift, NULL, NULL);
+        ap->gear_shift = audiolib_cue_play(ap->info->foley_shift, NULL, NULL);
     }
     else {
-        ap->engine_peel = audiolib_cue_play_3d(ap->info->foley_shift, &ap->pos, NULL, NULL, NULL);
+        ap->gear_shift = audiolib_cue_play_3d(ap->info->foley_shift, &ap->pos, NULL, NULL, NULL);
     }
 }
 
@@ -293,7 +294,10 @@ float automobile_audio_get_load_value(const automobile* const ap)
         return 0.0f;
     }
     hk_custom_vehicle_instance* instance = ap->a_rdd.get_data()->m_hk_vehicle_instance;
-    // Original bug kept: a null instance reads the forward limit through null.
+    // Original bug (fixed below): a null instance read the forward limit through null.
+    if (instance == NULL) {
+        return 0.0f; // Deviation (OpenRFG): no instance, no load.
+    }
     const bool reversing = instance != NULL && instance->m_tryingToReverse;
     const float max_speed = reversing ? instance->get_enforced_max_reverse_speed() : instance->get_enforced_max_speed();
     const float mph = instance->calcMPH();
@@ -397,7 +401,10 @@ void automobile_play_megaphone(voice_line_handle line_handle, human_voice_person
 // 0x00B75F50 (:728)
 void automobile_honk_horn(unsigned int a_handle)
 {
-    automobile* ap = a_handle != 0xFFFFFFFF ? World.object_from_handle<automobile>(a_handle) : NULL; // Original bug kept: not checked for null
+    automobile* ap = a_handle != 0xFFFFFFFF ? World.object_from_handle<automobile>(a_handle) : NULL; // Original bug (fixed below): not checked for null
+    if (ap == NULL) {
+        return; // Deviation (OpenRFG): no automobile to honk.
+    }
     if (ap->honk_alr_id == -1) {
         vector horn_pos;
         automobile_get_horn_world_pos(horn_pos, ap); // inlined in rfg.exe
@@ -411,7 +418,10 @@ void automobile_honk_horn(unsigned int a_handle)
 // 0x00B760C0 (:776)
 void automobile_release_horn(unsigned int a_handle)
 {
-    automobile* ap = a_handle != 0xFFFFFFFF ? World.object_from_handle<automobile>(a_handle) : NULL; // Original bug kept: not checked for null
+    automobile* ap = a_handle != 0xFFFFFFFF ? World.object_from_handle<automobile>(a_handle) : NULL; // Original bug (fixed below): not checked for null
+    if (ap == NULL) {
+        return; // Deviation (OpenRFG): no automobile to release.
+    }
     if (ap->honk_alr_id != -1) {
         audiolib_att_loop_rel_stop(ap->honk_alr_id, 100);
         ap->m_flags.m_using_horn = 0;

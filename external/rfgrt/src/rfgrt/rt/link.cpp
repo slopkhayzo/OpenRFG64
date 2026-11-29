@@ -170,7 +170,7 @@ bool Link::create_region() {
     block_->gi_sun_bounce_albedo = opt_.gi_sun_bounce_albedo;
     block_->gi_shade_bounce_albedo = opt_.gi_shade_bounce_albedo;
     block_->gi_screen_light = opt_.gi_screen_light;
-    block_->pad_screen_light = 0.0f;
+    block_->game_paused = 0;
     block_->gi_sky = opt_.gi_sky;
     block_->gi_cache = opt_.gi_cache ? 1 : 0;
     block_->gi_denoiser = opt_.gi_denoiser;
@@ -185,16 +185,21 @@ bool Link::create_region() {
     block_->fog_rays = opt_.fog_rays;
     block_->fog_filter = opt_.fog_filter ? 1 : 0;
     block_->fog_walls = opt_.fog_walls ? 1 : 0;
+    block_->fog_dust = opt_.fog_dust;
+    block_->fog_dust_light = opt_.fog_dust_light;
+    block_->fog_sky_haze = opt_.fog_sky_haze ? 1 : 0;
     block_->gi_sky_drawn = opt_.gi_sky_drawn;
     block_->refl_enabled = opt_.refl_enabled ? 1 : 0;
     block_->refl_length = opt_.refl_length;
     block_->refl_gloss = opt_.refl_gloss;
     block_->refl_history = opt_.refl_history;
     block_->refl_filter_radius = opt_.refl_filter_radius;
+    block_->refl_blur_distance = opt_.refl_blur_distance;
     block_->refl_glass = opt_.refl_glass && opt_.gi_glass ? 1 : 0;
     block_->refl_glass_f0 = opt_.refl_glass_f0;
     block_->frosted_glass = opt_.frosted_glass ? 1 : 0;
     block_->window_tint = opt_.window_tint ? 1 : 0;
+    block_->glass_tint = opt_.glass_tint > 0.0f ? opt_.glass_tint : 0.0f;
     block_->tlas_fast_trace = opt_.tlas_fast_trace ? 1 : 0;
     block_->dred = opt_.dred ? 1 : 0;
     for (int i = 0; i < 3; ++i) block_->terrain_albedo[i] = opt_.terrain_albedo[i];
@@ -391,6 +396,15 @@ bool Link::ensure_frame_resources(uint32_t w, uint32_t h, int64_t first_frame) {
         hr = device_->CreateTexture2D(&td, nullptr, &sun_tint);
         if (SUCCEEDED(hr)) hr = device_->CreateShaderResourceView(sun_tint, nullptr, &sun_tint_srv);
     }
+    ID3D11Texture2D* view_tint = nullptr;
+    ID3D11ShaderResourceView* view_tint_srv = nullptr;
+    if (SUCCEEDED(hr) && opt_.gi_rays > 0 && opt_.glass_tint > 0.0f) {  // OpenRFG64: what is seen through clear glass: the
+                                                                         // core writes it, on_lit multiplies the scene by it
+        td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+        hr = device_->CreateTexture2D(&td, nullptr, &view_tint);
+        if (SUCCEEDED(hr)) hr = device_->CreateShaderResourceView(view_tint, nullptr, &view_tint_srv);
+    }
     // The dynamic lights' shadow masks (the core writes them, the light passes read them at t15) and a white one for
     // the lights without (the patched light passes ld it at the pixel: full size).
     const int masks = opt_.light_masks < 0 ? 0 : opt_.light_masks > int(rfgrt_ipc::kMaxLightMasks) ? int(rfgrt_ipc::kMaxLightMasks) : opt_.light_masks;
@@ -430,6 +444,12 @@ bool Link::ensure_frame_resources(uint32_t w, uint32_t h, int64_t first_frame) {
     HANDLE reflection_nt = nullptr, reflection_remote = nullptr, glass_nt = nullptr, glass_remote = nullptr;
     HANDLE fog_nt = nullptr, fog_remote = nullptr, glass_refl_nt = nullptr, glass_refl_remote = nullptr;
     HANDLE sun_tint_nt = nullptr, sun_tint_remote = nullptr, glass_fog_nt = nullptr, glass_fog_remote = nullptr;
+    HANDLE view_tint_nt = nullptr, view_tint_remote = nullptr;
+    if (SUCCEEDED(hr) && view_tint) hr = share(view_tint, &view_tint_nt);
+    if (SUCCEEDED(hr) && view_tint &&
+        !DuplicateHandle(GetCurrentProcess(), view_tint_nt, process_ ? static_cast<HANDLE>(process_) : GetCurrentProcess(),
+                         &view_tint_remote, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        hr = HRESULT_FROM_WIN32(GetLastError());
     if (SUCCEEDED(hr) && glass_fog) hr = share(glass_fog, &glass_fog_nt);
     if (SUCCEEDED(hr) && glass_fog &&
         !DuplicateHandle(GetCurrentProcess(), glass_fog_nt, process_ ? static_cast<HANDLE>(process_) : GetCurrentProcess(),
@@ -502,6 +522,9 @@ bool Link::ensure_frame_resources(uint32_t w, uint32_t h, int64_t first_frame) {
         rel(sun_tint_srv);
         rel(sun_tint);
         if (sun_tint_nt) CloseHandle(sun_tint_nt);
+        rel(view_tint_srv);
+        rel(view_tint);
+        if (view_tint_nt) CloseHandle(view_tint_nt);
         rel(fog_srv);
         rel(fog);
         if (fog_nt) CloseHandle(fog_nt);
@@ -548,6 +571,9 @@ bool Link::ensure_frame_resources(uint32_t w, uint32_t h, int64_t first_frame) {
     sun_tint_ = sun_tint;
     sun_tint_srv_ = sun_tint_srv;
     sun_tint_nt_ = sun_tint_nt;
+    view_tint_ = view_tint;
+    view_tint_srv_ = view_tint_srv;
+    view_tint_nt_ = view_tint_nt;
     fog_ = fog;
     fog_srv_ = fog_srv;
     fog_nt_ = fog_nt;
@@ -571,6 +597,7 @@ bool Link::ensure_frame_resources(uint32_t w, uint32_t h, int64_t first_frame) {
     block_->glass_handle = to_u64(glass_remote);
     block_->glass_refl_handle = to_u64(glass_refl_remote);
     block_->sun_tint_handle = to_u64(sun_tint_remote);
+    block_->view_tint_handle = to_u64(view_tint_remote);
     block_->glass_fog_handle = to_u64(glass_fog_remote);
     block_->fog_handle = to_u64(fog_remote);
     for (uint32_t i = 0; i < rfgrt_ipc::kMaxLightMasks; ++i) block_->light_mask_handles[i] = to_u64(mask_remote[i]);
@@ -677,6 +704,9 @@ void Link::release_frame_resources() {
     rel(sun_tint_srv_);
     rel(sun_tint_);
     close_handle(sun_tint_nt_);
+    rel(view_tint_srv_);
+    rel(view_tint_);
+    close_handle(view_tint_nt_);
     rel(fog_srv_);
     rel(fog_);
     close_handle(fog_nt_);

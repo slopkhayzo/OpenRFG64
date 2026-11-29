@@ -93,7 +93,7 @@ static bool pick_retreat_position_building(vector& destination_pos, const rfg_mo
     return true;
 }
 
-// 0x005E5E80 (:334), inlined in pick_retreat_position_object. Original bug kept: the second test reads the x extent again, so once x is
+// 0x005E5E80 (:334), inlined in pick_retreat_position_object. Original bug (fixed below): the second test read the x extent again, so once x is
 // trimmed to the size it fails and z is never trimmed. rfg.exe has get_bbox_x_diff, _z_diff and _area (0x005E5E00, 0x005E5E20, 0x005E5E40) for these.
 static void reduce_bbox_size(vector& bmin, vector& bmax, float max_size)
 {
@@ -109,7 +109,7 @@ static void reduce_bbox_size(vector& bmin, vector& bmax, float max_size)
             bmax.x = bmin.x + max_size;
         }
     }
-    if (max_size < fabsf(bmax.x - bmin.x))
+    if (max_size < fabsf(bmax.z - bmin.z)) // Deviation (OpenRFG): rfg.exe tests the x extent again (see above)
     {
         if ((random & 2) != 0)
         {

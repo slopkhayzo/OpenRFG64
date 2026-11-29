@@ -238,7 +238,10 @@ void navpoint_heap::end_session()
 // 0x00AF9990 (:540)
 void navpoint_heap::insert_cell(navpoint* navp)
 {
-    // Original bug kept: no check against the 512 entries of heap.
+    // Original bug (fixed below): no check against the 512 entries of heap.
+    if (num_navpoints >= 512) {
+        return; // Deviation (OpenRFG): a full heap takes no more
+    }
     heap[num_navpoints] = navp;
     navp->heap_data.heap_index = (unsigned short)num_navpoints;
     num_navpoints++;

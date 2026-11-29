@@ -57,8 +57,9 @@ static int get_search_candidate_buildings(ai_search_building_candidate* building
         rfg_mover* building = handles[i] != 0xFFFFFFFF ? World.object_from_handle<rfg_mover>(handles[i]) : nullptr;
         float dist_sq = 0.0f;
         ai_building_find_dist_squared(dist_sq, pos, building, 0.0f);
-        // Original bug kept: a squared distance compared with a distance, so only about 3.9 m away count.
-        if (dist_sq > BUILDING_SEARCH_DIST)
+        // Original bug (fixed below): a squared distance was compared with a distance, so only about 3.9 m away counted.
+        // Deviation (OpenRFG): compare with the squared search distance, so buildings within 15 m count.
+        if (dist_sq > BUILDING_SEARCH_DIST * BUILDING_SEARCH_DIST)
         {
             continue;
         }
@@ -350,8 +351,27 @@ bool ai_search_is_searching(const npc* np, const human* target_hp)
 // 0x00685250 (:581)
 bool ai_search_is_fully_populated(const human* target_hp)
 {
-    // Original bug kept: rfg.exe walks the locations looking for one with no searchers, then answers true either way.
-    return target_hp != nullptr && Ai_search_object_manager.find_target(target_hp->get_handle()) != nullptr;
+    // Original bug (fixed below): rfg.exe walks the locations looking for one with no searchers, then answered true either way.
+    // Deviation (OpenRFG): a location nobody is searching yet means the search is not full.
+    if (target_hp == nullptr)
+    {
+        return false;
+    }
+    const ai_search_target* target = Ai_search_object_manager.find_target(target_hp->get_handle());
+    if (target == nullptr)
+    {
+        return false;
+    }
+    farray<ai_search_location*, 10> locations;
+    target->get_locations(locations);
+    for (int i = 0; i < locations.size(); i++)
+    {
+        if (locations[i] != nullptr && locations[i]->get_num_searchers() == 0)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 // 0x006852D0 (:613)

@@ -185,8 +185,11 @@ wchar_t* copy_to_wide(wchar_t* dest, const char* source, unsigned int size)
             break;
         }
     }
-    // Original bug kept: a size of 0 writes dest[-1]
-    dest[size - 1] = 0;
+    // Original bug (fixed below): a size of 0 wrote dest[-1]
+    if (size > 0) // Deviation (OpenRFG): nothing to terminate in an empty buffer
+    {
+        dest[size - 1] = 0;
+    }
     return dest;
 }
 
@@ -269,7 +272,7 @@ bool unicode_insert_no_break_spaces(wchar_t* string, unsigned int size)
 // 0x00593A90 (:unicode_tools.cpp)
 char* copy_to_ascii(char* dest, const wchar_t* source, unsigned int size)
 {
-    // Original bug kept: a size of 0 writes before the buffer.
+    // Original bug (fixed below): a size of 0 wrote before the buffer.
     for (unsigned int i = 0; i < size; i++)
     {
         dest[i] = (char)source[i];
@@ -278,6 +281,9 @@ char* copy_to_ascii(char* dest, const wchar_t* source, unsigned int size)
             break;
         }
     }
-    dest[size - 1] = '\0';
+    if (size > 0) // Deviation (OpenRFG): nothing to terminate in an empty buffer
+    {
+        dest[size - 1] = '\0';
+    }
     return dest;
 }

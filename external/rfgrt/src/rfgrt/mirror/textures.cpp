@@ -4,6 +4,7 @@
 #include <d3d11.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -14,6 +15,7 @@
 #include "core/log.h"
 #include "core/session.h"
 #include "game/rfg.h"
+#include "mirror/screen_quads.h"
 #include "rt/link.h"
 
 namespace textures {
@@ -207,6 +209,11 @@ bool constant(const uint8_t* material, const char* name, float* out, int count) 
 // OpenRFG64: the emitters (scene_ring.h kMaterialEmitter). Their shaders' handles from the shader library, once (by
 // name: a name the library does not know gives what a made-up one gives, and matches nothing then).
 std::atomic<float> g_emissive{0.0f}, g_glow{0.0f};
+// OpenRFG64 GI.EffectGlow: the glowing effect surfaces (a force field's hexagons, scrolling energy) light the rays as the
+// glow halos do (what a ray crossing one gathers), at their own strength: unlike a halo they are not turned toward the
+// camera, so they light the ground and walls around them. Not made a point light (render/emitters.h): a wall of light
+// has no middle to put one at (instances.cpp mesh_emission skips kMaterialArea).
+std::atomic<float> g_effect_glow{0.0f};
 // GI.SelfLit: a material at least this self-illuminated (Self_Illumination) is a solid emitter as well, its light
 // GI.Emissive times its self-illumination: the screens, signs and lit panels, which use the game's ordinary shaders
 // (in a level's first minutes only 1 rfg-lightsource material was read). 0: none.
@@ -215,8 +222,17 @@ std::atomic<uint64_t> g_self_lit_materials{0};
 std::atomic<bool> g_self_lit_logged{false};
 constexpr const char* kSolidEmitters[] = {"rfg-lightsource"};
 constexpr const char* kGlowEmitters[] = {"rfg-vfx-glow", "rfg-vfx-glow2", "rfg-vfx-light-cone"};
+constexpr const char* kEffectEmitters[] = {"rfg-vfx-shield", "rfg-vfx-mask-scroll-a", "rfg-vfx-mask-scroll-b", "rfg-vfx-anim-fade"};
 constexpr size_t kSolidCount = sizeof(kSolidEmitters) / sizeof(kSolidEmitters[0]);
-constexpr size_t kEmitterCount = kSolidCount + sizeof(kGlowEmitters) / sizeof(kGlowEmitters[0]);
+constexpr size_t kGlowEnd = kSolidCount + sizeof(kGlowEmitters) / sizeof(kGlowEmitters[0]);
+constexpr size_t kEmitterCount = kGlowEnd + sizeof(kEffectEmitters) / sizeof(kEffectEmitters[0]);
+const char* emitter_name(size_t i) {
+    return i < kSolidCount ? kSolidEmitters[i] : i < kGlowEnd ? kGlowEmitters[i - kSolidCount] : kEffectEmitters[i - kGlowEnd];
+}
+const char* emitter_setting(size_t i) { return i < kSolidCount ? "GI.Emissive" : i < kGlowEnd ? "GI.Glow" : "GI.EffectGlow"; }
+float emitter_strength(size_t i) {
+    return i < kSolidCount ? g_emissive.load() : i < kGlowEnd ? g_glow.load() : g_effect_glow.load();
+}
 uint32_t g_emitter_shaders[kEmitterCount];
 std::once_flag g_emitters_looked;
 std::atomic<uint64_t> g_emitter_materials[kEmitterCount];  // materials read, by emitter shader
@@ -236,12 +252,29 @@ constexpr const char* kTraitConstants[] = {"Self_Illumination", "illum_cycle", "
 static_assert(sizeof(kTraitMaps) / sizeof(kTraitMaps[0]) == 16 && sizeof(kTraitConstants) / sizeof(kTraitConstants[0]) == 16,
               "16 of each");
 std::atomic<uint32_t> g_texture_traits[kMaxTextures];
+// OpenRFG64: and, where its material was taken for an emitter, the light it gives the rays (0: none), to name the props
+// that glow where the game draws them unlit (GI.SelfLit's materials)
+std::atomic<float> g_texture_light[kMaxTextures];
 // and its file name and frames (the bitmap manager's entry): the screens are told by name. Their materials are the
 // buildings' ordinary ones, Self_Illumination 0, and the game drew them dark too: its flat fill made them look lit.
 constexpr size_t kNameCap = 48;
 char g_texture_name[kMaxTextures][kNameCap];
 uint16_t g_texture_frames[kMaxTextures];
 std::atomic<uint64_t> g_screen_materials{0};
+// OpenRFG64 Reflections.GlossScale: a material's reflections' lobe exponent is its Specular_Power (the game clamps it to
+// 0.1..128: rl_material_data_render.cpp) times this, clamped to kGlossMin..kGlossMax (MaterialEntry.gloss); 0: every
+// material Reflections.Gloss. Below kGlossMin the lobe is too wide for one ray a pixel (noise the filter cannot hide).
+std::atomic<float> g_gloss_scale{0.0f};
+// OpenRFG64: rl_material_data::mat_flags (rl_material_defines.h: shader handle, name checksum, then the flags)
+constexpr uint32_t kMatDataFlags = 0x08;
+std::atomic<uint64_t> g_alpha_test_materials{0};  // materials read that are alpha-tested (kMaterialAlphaTest)
+constexpr float kGlossMin = 8.0f, kGlossMax = 1024.0f;
+// What the materials read carry (the log line in log_stats): Specular_Power by bucket (<1, 1-4, 4-8, 8-16, 16-32, 32-64,
+// 64-128, 128 and over), how many have none, and how many bind a Specular_Map or a Gloss_Map.
+std::atomic<uint64_t> g_spec_power_buckets[8];
+std::atomic<uint64_t> g_spec_power_none{0}, g_spec_map{0}, g_gloss_map{0};
+std::atomic<float> g_spec_power_min{1e30f}, g_spec_power_max{0.0f};
+
 std::atomic<bool> g_screen_logged{false};
 std::vector<std::string> g_screen_names;  // GI.Screens, lower case
 
@@ -292,7 +325,7 @@ void look_up_emitters() {
         const Lookup lookup = rfg::fn<Lookup>(rfg::rva::ShaderLibrary_lookup);
         const uint32_t none = lookup(lib, "rfgrt-no-such-shader");
         for (size_t i = 0; i < kEmitterCount; ++i) {
-            const uint32_t h = lookup(lib, i < kSolidCount ? kSolidEmitters[i] : kGlowEmitters[i - kSolidCount]);
+            const uint32_t h = lookup(lib, emitter_name(i));
             g_emitter_shaders[i] = h == none ? 0xFFFFFFFEu : h;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -302,18 +335,46 @@ void look_up_emitters() {
 
 // Which emitter shader `shader` is (an index into g_emitter_shaders), -1 none.
 int emitter_of(uint32_t shader) {
-    if (g_emissive.load() <= 0.0f && g_glow.load() <= 0.0f) return -1;
+    if (g_emissive.load() <= 0.0f && g_glow.load() <= 0.0f && g_effect_glow.load() <= 0.0f) return -1;
     std::call_once(g_emitters_looked, look_up_emitters);
     for (size_t i = 0; i < kEmitterCount; ++i)
         if (g_emitter_shaders[i] == shader) return int(i);
     return -1;
 }
 
+// OpenRFG64: the first of a material's textures (its rl_material_data's list as stored, the same on x86 and x64:
+// num_textures u16 at 0x0C, the rl_texture_desc array's self-relative offset at 0x10, 0 or -1 none; each 0xC bytes,
+// texture_handle first) whose file name holds `part` (`last`: the last such); -1 if none. The terrain's and the roads'
+// shaders bind their textures by stage, not by sampler name, so get_texture_data("Diffuse_Map") finds nothing in them.
+int texture_named(const uint8_t* d, const char* part, bool last = false) {
+    int handles[16];
+    uint32_t n = 0;
+    __try {
+        const uint32_t ntex = *reinterpret_cast<const uint16_t*>(d + 0x0C);
+        const int32_t to = *reinterpret_cast<const int32_t*>(d + 0x10);
+        if (to == 0 || to == -1) return -1;
+        const uint8_t* t = d + 0x10 + to;
+        for (; n < ntex && n < 16; ++n) handles[n] = *reinterpret_cast<const int32_t*>(t + n * 0xC);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    int found = -1;
+    for (uint32_t i = 0; i < n; ++i) {
+        char name[kNameCap];
+        uint32_t frames = 0;
+        if (handles[i] != -1 && bitmap_info(handles[i], name, sizeof(name), &frames) && strstr(name, part)) {
+            found = handles[i];
+            if (!last) break;
+        }
+    }
+    return found;
+}
+
 bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffuse, uint32_t* shader, uint32_t* traits) {
     __try {
         using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
         const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
-        if (!m) return false;
+        if (!m || material_data_unset(m)) return false;  // (unset: as the fault below would)
         using TextureByName = bool(__thiscall*)(const uint8_t*, int*, const char*);
         const TextureByName texture_by_name = rfg::fn<TextureByName>(rfg::rva::Material_getTextureDataByName);
         int tex = -1;
@@ -323,6 +384,29 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
         if (constant(m, "Diffuse_Map_TilingU", v, 1)) out->tiling[0] = v[0];
         if (constant(m, "Diffuse_Map_TilingV", v, 1)) out->tiling[1] = v[0];
         if (constant(m, "Self_Illumination", v, 1)) out->self_illumination = v[0];
+        // OpenRFG64: the reflections' sharpness, from the material's Specular_Power (Reflections.GlossScale)
+        if (constant(m, "Specular_Power", v, 1) && v[0] == v[0]) {
+            const float sp = v[0];
+            const int b = sp < 1.0f ? 0 : sp < 4.0f ? 1 : sp < 8.0f ? 2 : sp < 16.0f ? 3 : sp < 32.0f ? 4 : sp < 64.0f ? 5 : sp < 128.0f ? 6 : 7;
+            g_spec_power_buckets[b].fetch_add(1);
+            for (float lo = g_spec_power_min.load(); sp < lo && !g_spec_power_min.compare_exchange_weak(lo, sp);) {}
+            for (float hi = g_spec_power_max.load(); sp > hi && !g_spec_power_max.compare_exchange_weak(hi, sp);) {}
+            const float scale = g_gloss_scale.load();
+            if (scale > 0.0f && sp > 0.0f) {
+                // the game clamps it to 0.1..128 when it loads the material (rl_material_data_render.cpp); the raw
+                // constant goes up to 2500 (rfgrt.log), which made lamps mirror-sharp in a few materials
+                const float e = (sp < 128.0f ? sp : 128.0f) * scale;
+                out->gloss = e < kGlossMin ? kGlossMin : e > kGlossMax ? kGlossMax : e;
+            }
+        } else {
+            g_spec_power_none.fetch_add(1);
+        }
+        {
+            int t = -1;
+            if (texture_by_name(m, &t, "Specular_Map") && t != -1) g_spec_map.fetch_add(1);
+            t = -1;
+            if (texture_by_name(m, &t, "Gloss_Map") && t != -1) g_gloss_map.fetch_add(1);
+        }
         for (uint32_t i = 0; i < 16; ++i) {  // (texture_shaders.txt)
             int t = -1;
             float c[4] = {};
@@ -332,6 +416,16 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
         // OpenRFG64: an emitter's light, from its own map when it has no Diffuse_Map (the first of kEmitterMaps it has)
         const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
         if (d) *shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
+        // OpenRFG64: alpha-tested (kMaterialAlphaTest): rl_material_data::mat_flags (+0x08) 0x02, the alpha test unless
+        // 0x10 (rl_renderer.cpp), and not transparent (0x01: glass keeps its own way through)
+        if (d && (*reinterpret_cast<const uint32_t*>(d + kMatDataFlags) & 0x13u) == 0x02u) {
+            out->flags |= rfgrt_scene::kMaterialAlphaTest;
+            g_alpha_test_materials.fetch_add(1);
+        }
+        // OpenRFG64: no Diffuse_Map by name (the roads' rl_terrain_road_layer2/3/4 bind theirs by stage): the last
+        // texture named as a diffuse map (..._d.tga): a road material's layers are the terrain's (stages 4..) then the
+        // road's own, last (the first, the terrain's base sand, made the road a pale band in mirrors)
+        if (*diffuse == -1 && d) *diffuse = texture_named(d, "_d.", true);
         const int e = d ? emitter_of(*shader) : -1;
         if (e >= 0) {
             const char* map = *diffuse != -1 ? "Diffuse_Map" : nullptr;
@@ -343,18 +437,17 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
                     map = name;
                 }
             }
-            const float strength = size_t(e) < kSolidCount ? g_emissive.load() : g_glow.load();
+            const float strength = emitter_strength(size_t(e));
             if (strength > 0.0f) {
-                out->flags |= rfgrt_scene::kMaterialEmitter;
+                out->flags |= rfgrt_scene::kMaterialEmitter | (size_t(e) >= kGlowEnd ? rfgrt_scene::kMaterialArea : 0u);
                 out->self_illumination = strength;
             }
             g_emitter_materials[e].fetch_add(1);
             const uint32_t bit = 1u << e;
             if (!(g_emitter_logged.fetch_or(bit) & bit))
                 LOG("textures: the first %s material: its map %s, colour (%.2f %.2f %.2f), light %.2f for the rays (%s)",
-                    size_t(e) < kSolidCount ? kSolidEmitters[e] : kGlowEmitters[e - kSolidCount], map ? map : "none found",
-                    out->color[0], out->color[1], out->color[2], strength,
-                    size_t(e) < kSolidCount ? "GI.Emissive" : "GI.Glow");
+                    emitter_name(size_t(e)), map ? map : "none found", out->color[0], out->color[1], out->color[2], strength,
+                    emitter_setting(size_t(e)));
         } else if (g_self_lit.load() > 0.0f && g_emissive.load() > 0.0f && *diffuse != -1 &&
                    out->self_illumination >= g_self_lit.load() && out->self_illumination < 64.0f) {
             out->flags |= rfgrt_scene::kMaterialEmitter;
@@ -392,9 +485,14 @@ void set_screens(const std::string& names) {
     LOG("textures: screens that give off light (GI.Screens): %zu names", g_screen_names.size());
 }
 
-void set_emission(double emissive, double glow, double self_lit) {
+void set_gloss(double scale) {
+    g_gloss_scale = float(scale > 0.0 && std::isfinite(scale) ? (scale < 64.0 ? scale : 64.0) : 0.0);
+}
+
+void set_emission(double emissive, double glow, double self_lit, double effect_glow) {
     g_emissive = float(emissive > 0.0 ? (emissive < 256.0 ? emissive : 256.0) : 0.0);
     g_glow = float(glow > 0.0 ? (glow < 256.0 ? glow : 256.0) : 0.0);
+    g_effect_glow = float(effect_glow > 0.0 ? (effect_glow < 256.0 ? effect_glow : 256.0) : 0.0);
     g_self_lit = float(self_lit > 0.0 ? self_lit : 0.0);
 }
 
@@ -451,6 +549,29 @@ bool data_size(const void* data, uint32_t* width, uint32_t* height) {
 
 State state(uint32_t id) { return id < kMaxTextures ? State(g_state[id].load()) : kFailed; }
 
+const uint8_t* material_data(const uint8_t* m) {
+    const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
+    return reinterpret_cast<uintptr_t>(d) < 0x100000 ? nullptr : d;
+}
+
+bool material_data_unset(const uint8_t* m) {
+    const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
+    return d && !material_data(m);
+}
+
+uint32_t terrain_colour(uint32_t material_handle) {
+    int comb = -1;
+    __try {
+        using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
+        const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(material_handle, false);
+        const uint8_t* d = m ? material_data(m) : nullptr;
+        if (d) comb = texture_named(d, "comb.");
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        comb = -1;
+    }
+    return comb == -1 ? kNone : id_of(uint32_t(comb));
+}
+
 bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out) {
     *out = rfgrt_scene::MaterialEntry{};
     out->texture = kNone;
@@ -464,8 +585,11 @@ bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out) {
     uint32_t frames = 0;
     bitmap_info(diffuse, name, kNameCap, &frames);
     // OpenRFG64: a screen (by its picture's name, or a picture of more than one frame: the animated ones, which no
-    // name list caught) gives off light, half a light-source material's (GI.Emissive)
-    if (name[0] && (is_screen(name) || frames > 1) && !(out->flags & rfgrt_scene::kMaterialEmitter) &&
+    // name list caught) gives off light, half a light-source material's (GI.Emissive). Not while the screens' particles
+    // light the rays (GI.ScreenLight: screen_quads): their light follows what the screen shows, where this one is the
+    // texture's, steady and 10 to 60 times what the game draws the screen with (probes of metal_wksgj001/wkjhy001: 0.04 to
+    // 0.22 drawn, 1.2 to 3.0 traced), so it drowned their changing picture out.
+    if (name[0] && (is_screen(name) || frames > 1) && !screen_quads::enabled() && !(out->flags & rfgrt_scene::kMaterialEmitter) &&
         g_emissive.load() > 0.0f && g_self_lit.load() > 0.0f) {
         out->flags |= rfgrt_scene::kMaterialEmitter;
         out->self_illumination = g_emissive.load() * 0.5f;
@@ -479,6 +603,7 @@ bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out) {
         g_texture_frames[out->texture] = uint16_t(frames);
         g_texture_traits[out->texture].store(traits);
         g_texture_shader[out->texture].store(shader + 1u);
+        g_texture_light[out->texture].store((out->flags & rfgrt_scene::kMaterialEmitter) ? out->self_illumination : 0.0f);
     }
     return true;
 }
@@ -559,6 +684,82 @@ void on_core_stop() {
     g_copied.clear();  // (the render thread's: idle here, path tracing off and its frame work finished)
 }
 
+void log_material_layout(const char* what, uint32_t handle) {
+    char line[1024];
+    int at = 0;
+    struct Tex {
+        int handle;
+        uint32_t stage;
+    } tex[16] = {};
+    float rows[12][4] = {};
+    uint32_t shader = 0, flags = 0, ntex = 0, nconst = 0;
+    bool ok = false;
+    __try {
+        using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
+        const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
+        const uint8_t* d = m ? material_data(m) : nullptr;
+        if (d) {
+            // rl_material_data: shader_handle 0x00, mat_flags 0x08, num_textures (u16) 0x0C, num_constants (u8) 0x0E,
+            // textures 0x10 and constant_block 0x18 (self-relative offsets; textures 0 or -1: none)
+            shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
+            flags = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_flags);
+            ntex = *reinterpret_cast<const uint16_t*>(d + 0x0C);
+            nconst = d[0x0E];
+            const int32_t to = *reinterpret_cast<const int32_t*>(d + 0x10);
+            if (to != 0 && to != -1) {
+                const uint8_t* t = d + 0x10 + to;  // rl_texture_desc (0xC): texture_handle, name_checksum, data
+                for (uint32_t i = 0; i < ntex && i < 16; ++i) {
+                    tex[i].handle = *reinterpret_cast<const int32_t*>(t + i * 0xC);
+                    tex[i].stage = *reinterpret_cast<const uint32_t*>(t + i * 0xC + 8) & 0xFu;
+                }
+            }
+            const int32_t co = *reinterpret_cast<const int32_t*>(d + 0x18);
+            if (co != -1) {
+                const float* c = reinterpret_cast<const float*>(d + 0x18 + co);
+                for (uint32_t i = 0; i < nconst && i < 12; ++i) memcpy(rows[i], c + i * 4, sizeof(rows[i]));
+            }
+            ok = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    if (!ok) {
+        LOG("textures: probe: %s material %08X: not readable", what, handle);
+        return;
+    }
+    LOG("textures: probe: %s material %08X: shader %08X, flags %08X, %u textures, %u constant rows", what, handle, shader, flags,
+        ntex, nconst);
+    for (uint32_t i = 0; i < ntex && i < 16; ++i) {
+        char name[kNameCap];
+        uint32_t frames = 0;
+        bitmap_info(tex[i].handle, name, sizeof(name), &frames);
+        UINT w = 0, h = 0, fmt = 0;
+        ID3D11ShaderResourceView* v = nullptr;
+        if (tex[i].handle != -1 && dev_view(uint32_t(tex[i].handle), &v)) {
+            ID3D11Resource* r = nullptr;
+            v->GetResource(&r);
+            ID3D11Texture2D* t2 = nullptr;
+            if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&t2)))) {
+                D3D11_TEXTURE2D_DESC td;
+                t2->GetDesc(&td);
+                w = td.Width;
+                h = td.Height;
+                fmt = UINT(td.Format);
+                t2->Release();
+            }
+            if (r) r->Release();
+        }
+        LOG("textures: probe:   texture %u: stage %u, handle %08X, %s, %ux%u, format %u", i, tex[i].stage, uint32_t(tex[i].handle),
+            name[0] ? name : "(no name)", w, h, fmt);
+    }
+    for (uint32_t i = 0; i < nconst && i < 12; ++i) {
+        at += snprintf(line + at, sizeof(line) - size_t(at), "%s[%u] (%.4g %.4g %.4g %.4g)", i ? ", " : "", i, rows[i][0],
+                       rows[i][1], rows[i][2], rows[i][3]);
+        if (at >= int(sizeof(line)) - 1) break;
+    }
+    if (nconst) LOG("textures: probe:   constants %s", line);
+}
+
 void log_stats() {
     if (!g_enabled.load()) return;
     size_t asked = 0, known = 0;
@@ -585,11 +786,24 @@ void log_stats() {
         left.empty() ? "none" : left.c_str());
     std::string emitters;
     for (size_t i = 0; i < kEmitterCount; ++i)
-        emitters += std::string(i ? ", " : "") + (i < kSolidCount ? kSolidEmitters[i] : kGlowEmitters[i - kSolidCount]) + " " +
-                    std::to_string(g_emitter_materials[i].load());
-    LOG("textures: emitters' materials read (light for the rays: GI.Emissive %.2f, GI.Glow %.2f): %s, self-illuminated "
-        "(GI.SelfLit %.2f) %llu, screens (by name) %llu", g_emissive.load(), g_glow.load(), emitters.c_str(), g_self_lit.load(),
+        emitters += std::string(i ? ", " : "") + emitter_name(i) + " " + std::to_string(g_emitter_materials[i].load());
+    LOG("textures: emitters' materials read (light for the rays: GI.Emissive %.2f, GI.Glow %.2f, GI.EffectGlow %.2f): %s, "
+        "self-illuminated (GI.SelfLit %.2f) %llu, screens (by name) %llu", g_emissive.load(), g_glow.load(), g_effect_glow.load(),
+        emitters.c_str(), g_self_lit.load(),
         (unsigned long long)g_self_lit_materials.load(), (unsigned long long)g_screen_materials.load());
+    {
+        std::string buckets;
+        const char* names[8] = {"<1", "1-4", "4-8", "8-16", "16-32", "32-64", "64-128", "128+"};
+        for (int i = 0; i < 8; ++i)
+            buckets += std::string(i ? ", " : "") + names[i] + " " + std::to_string(g_spec_power_buckets[i].load());
+        const float lo = g_spec_power_min.load(), hi = g_spec_power_max.load();
+        LOG("textures: materials' Specular_Power (Reflections.GlossScale %.3f: lobe = power x scale, %.0f..%.0f): {%s}, "
+            "min %.2f max %.2f, none %llu; with a Specular_Map %llu, a Gloss_Map %llu; alpha-tested (shadows through "
+            "their holes) %llu",
+            g_gloss_scale.load(), kGlossMin, kGlossMax, buckets.c_str(), lo > hi ? 0.0f : lo, hi,
+            (unsigned long long)g_spec_power_none.load(), (unsigned long long)g_spec_map.load(),
+            (unsigned long long)g_gloss_map.load(), (unsigned long long)g_alpha_test_materials.load());
+    }
     FILE* t = nullptr;
     if (_wfopen_s(&t, (session::run_dir() + L"\\texture_shaders.txt").c_str(), L"w") == 0 && t) {
         fprintf(t, "core texture id -> the material shader (handle) it was last read with\n");
@@ -600,6 +814,7 @@ void log_stats() {
                         unsigned(g_texture_frames[i]), s - 1u);
                 for (uint32_t b = 0; b < 32; ++b)
                     if (traits & (1u << b)) fprintf(t, " %s", b < 16 ? kTraitMaps[b] : kTraitConstants[b - 16]);
+                if (const float light = g_texture_light[i].load(); light > 0.0f) fprintf(t, "; EMITTER light %.2f", light);
                 fprintf(t, "\n");
             }
         fclose(t);

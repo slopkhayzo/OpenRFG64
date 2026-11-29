@@ -802,6 +802,126 @@ void rl_scene_renderer::render_scene_part2(rl_renderer& deferredRenderer, rl_cam
     deferredRenderer.set_viewport(original_vp);
 }
 
+// OpenRFG: the sky haze ([graphics] sky_haze, game_options.cpp; 1 on). The terrain ends at the camera's far clip in the
+// fog's colour as thick as the fog is there, but the sky behind it and the landmarks past it (fogged from much higher
+// up, where the height fog thins) showed darker than that haze: a dark band of far ridges and a browner sky low over
+// the horizon. This lays the fog the terrain has at the far clip, along each direction, over the sky and the landmarks:
+// a sphere around the camera in the fog's colour with alpha 1 - its transmittance there, drawn after the landmarks at
+// the near end of their reserved depth range so the terrain hides it. The fog as the game's vertex shaders take it:
+// T = min(2^-tau, 1), tau = a d (1 - e^(-b dy)) / (b dy) - c, fogDistance = (b, a, -, c) (set_fog_parameters' swap).
+int Rl_sky_haze = 1;
+// OpenRFG (VOM): set by the path tracer's backend; nonzero when its own fog (Fog.SkyHaze) did this over the last frame.
+int (*Rl_sky_haze_skip)() = nullptr;
+
+static void render_sky_haze(rl_renderer& renderer, rl_camera& camera)
+{
+    if (Rl_sky_haze == 0 || g_fogDisabled || (Rl_sky_haze_skip != nullptr && Rl_sky_haze_skip() != 0))
+    {
+        return;
+    }
+    static unsigned int shader = 0xFFFFFFFF;
+    if (shader == 0xFFFFFFFF)
+    {
+        shader = rl_shader_library::get_instance()->lookup("rl_prim_3d");
+        if (shader == 0xFFFFFFFF)
+        {
+            return;
+        }
+    }
+    float a, b, unused, c;
+    renderer.get_fog_parameters(a, b, unused, c);
+    const rl_color_float& fog_color = renderer.get_fog_color();
+    const float far_clip = camera.get_far_clip();
+    if (!(far_clip > 0.0f) || !(a > 0.0f))
+    {
+        return;
+    }
+    // Magic numbers: 24 directions around, the rows' elevations (degrees) closest near the horizon, where it changes most.
+    const int kAround = 24;
+    static const float kRows[] = { -90.0f, -45.0f, -20.0f, -10.0f, -5.0f, -2.0f, 0.0f, 1.0f, 2.0f, 3.0f, 4.5f, 6.0f, 8.0f, 10.0f, 13.0f, 17.0f, 22.0f, 30.0f, 40.0f, 55.0f, 70.0f, 90.0f };
+    const int kNumRows = sizeof(kRows) / sizeof(kRows[0]);
+    const float kDeg = 3.14159265f / 180.0f;
+    float sin_e[kNumRows];
+    float cos_e[kNumRows];
+    unsigned int colors[kNumRows];
+    unsigned char alphas[kNumRows];
+    for (int i = 0; i < kNumRows; i++)
+    {
+        sin_e[i] = sinf(kRows[i] * kDeg);
+        cos_e[i] = cosf(kRows[i] * kDeg);
+        const float dy = far_clip * sin_e[i];
+        const float bd = b * dy;
+        const float height = (fabsf(dy) > 0.01f && bd != 0.0f) ? (1.0f - expf(-bd)) / bd : 1.0f;
+        const float tau = height * far_clip * a - c;
+        float t = tau == tau ? exp2f(-tau) : 0.0f;
+        t = t < 1.0f ? t : 1.0f;
+        const float alpha = 1.0f - t;
+        const auto byte = [](float v) { return (unsigned char)(v <= 0.0f ? 0 : v >= 1.0f ? 255 : (int)(v * 255.0f + 0.5f)); };
+        alphas[i] = byte(alpha);
+        colors[i] = rl_color(byte(fog_color.red), byte(fog_color.green), byte(fog_color.blue), alphas[i]).uint_color;
+    }
+
+    const rl_primitive_state old_state = renderer.get_macro_state();
+    rl_primitive_state state = old_state;
+    state.set_alpha_mode(RLPAM_FILTER);
+    state.set_zbuf_mode(RLPZM_READ);
+    state.set_stencil_mode(RLPSM_NONE);
+    state.set_cull_mode(RLPCM_NONE);
+    state.set_color_write_mode(RLPCW_RGB);
+    renderer.set_macro_state(state, false);
+    float z_near, z_far;
+    renderer.get_viewport_z_range(z_near, z_far);
+    extern float RL_reserved_landmark_depth_range;
+    const float z = 1.0f - RL_reserved_landmark_depth_range;
+    renderer.set_viewport_z_range(z, z);
+    renderer.set_world_transform(IDENTITY_MATRIX43);
+    renderer.set_shader_type(shader_type_standard);
+    renderer.set_shader_configuration(0);
+    renderer.set_active_shader(shader, rl_shader_technique_base, -1);
+    renderer.set_primitive_material(0xFFFFFFFF);
+    renderer.set_vertex_format(RLVF_PRIMITIVE_3D);
+    // size 0x18: rl_primitive_3d_vert (RLVF_PRIMITIVE_3D)
+    struct haze_vertex
+    {
+        float x, y, z, u, v;
+        unsigned int color;
+    };
+    const vector& eye = camera.get_position();
+    const float radius = far_clip * 0.5f;  // any distance inside the clip range: the depth is the viewport's
+    for (int row = 0; row + 1 < kNumRows; row++)
+    {
+        if (alphas[row] == 0 && alphas[row + 1] == 0)
+        {
+            continue;  // nothing to lay over in this band
+        }
+        haze_vertex* v = (haze_vertex*)renderer.begin_dynamic(RL_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, kAround * 2, sizeof(haze_vertex));
+        if (v == nullptr)
+        {
+            break;
+        }
+        for (int k = 0; k <= kAround; k++)
+        {
+            const float az = (float)k * (2.0f * 3.14159265f / (float)kAround);
+            const float sx = cosf(az);
+            const float sz = sinf(az);
+            for (int j = 0; j < 2; j++)
+            {
+                const int r = row + j;
+                haze_vertex& out = v[k * 2 + j];
+                out.x = eye.x + radius * cos_e[r] * sx;
+                out.y = eye.y + radius * sin_e[r];
+                out.z = eye.z + radius * cos_e[r] * sz;
+                out.u = 0.0f;
+                out.v = 0.0f;
+                out.color = colors[r];
+            }
+        }
+        renderer.end_dynamic();
+    }
+    renderer.set_viewport_z_range(z_near, z_far);
+    renderer.set_macro_state(old_state, false);
+}
+
 // The scene passes, particles and post effects of render_scene_part2 (inlined there).
 void rl_scene_renderer::render_scene_part2_passes(rl_renderer& deferredRenderer, rl_camera& camera, const bool msaa_enabled, rl_scene& scene, rl_dev_render_target original_rt, rl_shadow_render_parameters& shadow_render_params, const rl_hdr_state& hdr_state, const rl_color_correct_state& color_correct_state, rl_dev_depth_stencil_target original_ds)
 {
@@ -854,6 +974,10 @@ void rl_scene_renderer::render_scene_part2_passes(rl_renderer& deferredRenderer,
         deferredRenderer.set_macro_state(saved_state, false);
         m_terrain_renderer_p->render_landmarks(deferredRenderer, camera);
         deferredRenderer.set_macro_state(saved_state, false);
+    }
+    if (RL_enable_skybox && skybox_p != nullptr)
+    {
+        render_sky_haze(deferredRenderer, camera);  // OpenRFG: over the sky and the landmarks
     }
     if (sun_shafts_enabled)
     {

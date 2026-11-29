@@ -223,8 +223,8 @@ void vint_data_responder::set_template(vint_variant_type* _element_types, int _n
 {
     for (int i = 0; i < _num_elements; ++i)
     {
-        // Original bug kept: the count is tested against 127 for the 16 elements
-        if (_num_elements > 127)
+        // Original bug (fixed below): the count was tested against 127 for the 16 elements
+        if (i >= (int)(sizeof(m_elements) / sizeof(m_elements[0]))) // Deviation (OpenRFG): each element against the 16
         {
             break;
         }

@@ -87,20 +87,23 @@ bool ui_document_parse_doc_file(const char* name, const char* filename, mempool_
     {
         return false;
     }
-    // Original bug kept: the file stays open when it is empty or cannot be read.
+    // Original bug (fixed below): the file stayed open when it was empty or could not be read.
     unsigned int size = cf_size(file);
     if (size == 0)
     {
+        cf_close(file); // Deviation (OpenRFG): closed on every failure.
         return false;
     }
     unsigned char* data = (unsigned char*)temp_pool->alloc(size + 1, 0);
     if (data == nullptr)
     {
+        cf_close(file);
         return false;
     }
     size = cf_read(data, size, file, false);
     if (size == 0)
     {
+        cf_close(file);
         return false;
     }
     cf_close(file);

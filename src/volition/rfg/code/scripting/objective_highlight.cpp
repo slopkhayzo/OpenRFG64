@@ -195,8 +195,8 @@ bool clear_glow_effect(object* op)
     case OT_HUMAN:
     {
         human* hp = static_cast<human*>(op);
-        // Original bug kept: a human's char_inst is not checked for null, as in glow_set_rl_outline.
-        if (!hp->char_inst->rdd.is_loaded() || hp->char_inst->rdd.get_data()->renderable_instance_p == nullptr)
+        // Original bug (fixed below): a human's char_inst was not checked for null, as in glow_set_rl_outline.
+        if (hp->char_inst == nullptr || !hp->char_inst->rdd.is_loaded() || hp->char_inst->rdd.get_data()->renderable_instance_p == nullptr)
         {
             return false;
         }

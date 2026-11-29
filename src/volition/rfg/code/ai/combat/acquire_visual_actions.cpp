@@ -266,16 +266,19 @@ ai_results go_to_ally_with_los_action::enter(npc* np, const ai_action* last_acti
     {
         const cover_node* node = human_combat_cover_get_node(ally);
         const cover_node_stances stance = cover_stance_from_state(ally);
-        // Original bug kept: the offset is added to the old action_pos, not to the node or the ally.
-        if (stance == COVER_STANCE_STAND_LEFT || stance == COVER_STANCE_CROUCH_LEFT)
+        // Deviation (OpenRFG): rfg.exe adds the offset to whatever action_pos was left by an earlier action (and keeps
+        // that stale point for the other stances), so the npc ran somewhere unrelated. Here the offset is measured from
+        // the ally's cover node, and the other stances go 1.5 m behind the ally as below.
+        if (node != nullptr && (stance == COVER_STANCE_STAND_LEFT || stance == COVER_STANCE_CROUCH_LEFT))
         {
-            ai->action_pos -= node->orient.rvec * 1.5f;
+            ai->action_pos = node->pos - node->orient.rvec * 1.5f;
+            return AI_RESULT_SUCCESS;
         }
-        else if (stance == COVER_STANCE_STAND_RIGHT || stance == COVER_STANCE_CROUCH_RIGHT)
+        if (node != nullptr && (stance == COVER_STANCE_STAND_RIGHT || stance == COVER_STANCE_CROUCH_RIGHT))
         {
-            ai->action_pos += node->orient.rvec * 1.5f;
+            ai->action_pos = node->pos + node->orient.rvec * 1.5f;
+            return AI_RESULT_SUCCESS;
         }
-        return AI_RESULT_SUCCESS;
     }
     // 1.5 m behind the ally, away from where the enemy is believed to be.
     vector to_belief = belief->pos - ally->pos;

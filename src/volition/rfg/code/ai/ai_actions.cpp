@@ -94,6 +94,12 @@ ai_action::ai_action(const char* _action_name, ai_plan_conditions pre, ai_plan_c
     num_action_types++;
 }
 
+// Inlined in rfg.exe; OpenRFG defines it for diagnostics.
+const char* ai_action::get_name() const
+{
+    return action_name;
+}
+
 // 0x005DB6E0 (.h:38)
 ai_action::~ai_action()
 {

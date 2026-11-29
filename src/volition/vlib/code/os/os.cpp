@@ -323,8 +323,8 @@ void os_unhook_message(bool (*function)(unsigned int, unsigned int, unsigned int
     {
         if (Os_hooks[i - 1].function == function)
         {
-            // original bug kept: moves Os_num_hooks - i bytes, not hooks (4 bytes each)
-            memmove(&Os_hooks[i - 1], &Os_hooks[i], Os_num_hooks - i);
+            // original bug (fixed below): moved Os_num_hooks - i bytes, not hooks (4 bytes each)
+            memmove(&Os_hooks[i - 1], &Os_hooks[i], (Os_num_hooks - i) * sizeof(Os_hooks[0])); // Deviation (OpenRFG): whole hooks
             Os_num_hooks--;
             return;
         }

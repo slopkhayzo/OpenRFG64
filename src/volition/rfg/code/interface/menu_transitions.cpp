@@ -118,11 +118,17 @@ static void wipe_right_set()
 }
 
 // 0x008ABDB0 (:160)
-// Original bug kept: the wipe in never counts its stamp down (only the wipe out does), so a wipe in alone never ends.
+// Original bug (fixed below): the wipe in never counted its stamp down (only the wipe out did), so a wipe in alone
+// never ended.
 static void wipe_right_in_process()
 {
     if (Wipe_x_right_stamp > 0.0f)
     {
+        Wipe_x_right_stamp = Wipe_x_right_stamp - Frametime * 1000.0f; // Deviation (OpenRFG): counted down as the wipe out
+        if (Wipe_x_right_stamp < 0.0f)
+        {
+            Wipe_x_right_stamp = 0.0f;
+        }
         Wipe_x_right = (int)((1.0f - Wipe_x_right_stamp / Wipe_time) * (float)screen_width());
         return;
     }
@@ -154,11 +160,16 @@ static void wipe_left_set()
 }
 
 // 0x008ABF00 (:190)
-// Original bug kept: as wipe_right_in_process, the stamp is not counted down.
+// Original bug (fixed below): as wipe_right_in_process, the stamp was not counted down.
 static void wipe_left_in_process()
 {
     if (Wipe_x_left_stamp > 0.0f)
     {
+        Wipe_x_left_stamp = Wipe_x_left_stamp - Frametime * 1000.0f; // Deviation (OpenRFG): counted down as the wipe out
+        if (Wipe_x_left_stamp < 0.0f)
+        {
+            Wipe_x_left_stamp = 0.0f;
+        }
         Wipe_x_left = (int)((Wipe_x_left_stamp / Wipe_time) * (float)screen_width());
         return;
     }

@@ -4,6 +4,7 @@
 // orders (stub_impl.md S9). Linked by OpenRFG only; the test programs keep their stand-ins.
 
 #include "volition/rfg/code/ai/ai_system.h"
+#include "volition/rfg/code/spawn/ambient_spawn_manager.h" // OpenRFG: OPENRFG_NPC_POOL_SIZE
 
 #include "volition/audio_lib/code/audiolib_api.h"
 #include "volition/rfg/code/ai/ai_building_logic.h"
@@ -140,7 +141,7 @@ static int Civilian_always_flee_edf_chance; // 0x01D65734
 static int Ai_edf_on_fire_panic_chance; // 0x01D65954
 static int Ai_gue_on_fire_panic_chance; // 0x01D65200
 static int Ai_civ_on_fire_panic_chance; // 0x01D6521C
-static int Ai_mar_on_fire_panic_chance;
+static int Ai_mar_on_fire_panic_chance = -1; // OpenRFG: -1 until the tweak table sets it (see npc persona setup)
 static int Ai_default_on_fire_panic_chance; // 0x01D6596C
 static int Ai_cycle_flee_behavior_flee_time; // 0x01D67DA4
 static int Ai_cycle_flee_behavior_hide_time; // 0x01D67754
@@ -166,7 +167,9 @@ static tweak_table_item Tweak_table_item_Ai_cycle_flee_behavior_hide_time("Ai_cy
 static tweak_table_item Tweak_table_item_Civilian_max_wounded_hp_pct("Civilian_max_wounded_hp_pct", &Civilian_max_wounded_hp_pct); // (0x01061C10)
 
 static bool Alert_level_set_to_green; // 0x01D67DB5
-static object_pool<ai_system,100,1> Ai_system_list; // 0x01D75A40
+// OpenRFG: one ai_system per npc, so x64 sizes this pool with the raised npc pool (rfg.exe: 100). At 100 the npcs past the
+// 100th failed to load ("no ai system left").
+static object_pool<ai_system,OPENRFG_NPC_POOL_SIZE,1> Ai_system_list; // 0x01D75A40
 
 // ---- internal functions
 
@@ -442,6 +445,12 @@ void ai_system::despawn_me(bool fade)
     }
     else
     {
+        // OpenRFG (single player only): the vehicle's last occupant takes it along, or it stays empty on the road.
+        vehicle* vp = human_in_vehicle(np);
+        if (vp != nullptr && openrfg_despawn_empties_vehicle(vp, np, false))
+        {
+            vehicle_fade_out(vp, fade_time, true, false);
+        }
         np->fade_out_and_despawn(fade_time, false);
     }
 }
@@ -706,7 +715,8 @@ void ai_system::create_persona()
         persona_flags.remote_charge_panic = true;
     }
 
-    // Original bug kept: Ai_mar_on_fire_panic_chance is a tweak nothing reads, marauders get the default chance.
+    // Deviation (OpenRFG): rfg.exe never reads Ai_mar_on_fire_panic_chance, so marauders got the default chance. Here
+    // they get their own when the tweak table has it (it stays -1 otherwise, and the default is used as before).
     unsigned int on_fire_chance;
     switch (np->current_team)
     {
@@ -718,6 +728,9 @@ void ai_system::create_persona()
         break;
     case HUMAN_TEAM_CIVILIAN:
         on_fire_chance = Ai_civ_on_fire_panic_chance;
+        break;
+    case HUMAN_TEAM_MARAUDER:
+        on_fire_chance = Ai_mar_on_fire_panic_chance >= 0 ? Ai_mar_on_fire_panic_chance : Ai_default_on_fire_panic_chance;
         break;
     default:
         on_fire_chance = Ai_default_on_fire_panic_chance;
@@ -1045,8 +1058,9 @@ bool ai_system::has_hostile_contact() const
 // 0x0060AC80 (:1634)
 bool ai_system::is_engaging_player() const
 {
-    // Original bug kept: no check of the local player.
-    return perception.get_belief(AI_BELIEF_SHOULD_ENGAGE_ENEMY, player_get_local_player()->get_handle()) != nullptr;
+    // Original bug (fixed below): no check of the local player.
+    const player* pp = player_get_local_player();
+    return pp != nullptr && perception.get_belief(AI_BELIEF_SHOULD_ENGAGE_ENEMY, pp->get_handle()) != nullptr; // Deviation (OpenRFG): null check
 }
 
 // 0x0064E330 (:1650)
@@ -3012,9 +3026,9 @@ bool ai_system::outside_defensive_perimeter(const vector& pos, bool force_eval, 
         radius += *buffer_dist;
     }
     float dist_sq;
-    if (target->get_sub_type() == OT_SUB_MOVER_RFG)
+    if (target->get_obj_type() == OT_MOVER && target->get_sub_type() == OT_SUB_MOVER_RFG) // Deviation (OpenRFG): movers only
     {
-        // Original bug kept: the subtype is read for any object type, not only for movers.
+        // Original bug (fixed above): the subtype was read for any object type, not only for movers.
         dist_sq = ai_building_find_bbox_dist_squared(pos, (rfg_mover*)target);
     }
     else

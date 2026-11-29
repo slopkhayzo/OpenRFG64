@@ -389,14 +389,15 @@ int openrfg_backends_effective_renderer()
     return g_rt_on ? OPENRFG_RENDERER_PATH_TRACED : OPENRFG_RENDERER_STANDARD;
 }
 
-void openrfg_backends_add_emitter(const float position[3], const float color[3], float radius, float range, const void* key)
+void openrfg_backends_add_emitter(const float position[3], const float color[3], float radius, float range, const void* key, int bitmap)
 {
 #if defined(OPENRFG_BACKEND_RT)
     if (g_rt_on)
     {
-        openrfg_rt_add_emitter(position, color, radius, range, key);
+        openrfg_rt_add_emitter(position, color, radius, range, key, bitmap);
     }
 #else
+    (void)bitmap;
     (void)position;
     (void)color;
     (void)radius;

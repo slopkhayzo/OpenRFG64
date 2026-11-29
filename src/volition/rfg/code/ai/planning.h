@@ -117,6 +117,8 @@ public:
     void avoid_action(const ai_action* act, int time); // 0x0063FE40 (:1582)
     bool is_avoiding_action(const ai_action* act) const; // 0x0063FF90 (:1614)
     const ai_action* get_current_action() const; // 0x005DC8D0 (.h:79)
+    bool openrfg_should_replan() const { return flags.should_replan; } // OpenRFG diagnostics
+    bool openrfg_action_locked() const { return flags.action_locked; } // OpenRFG diagnostics
     const ai_goal* get_current_goal() const; // 0x005DC8E0 (.h:80)
     const ai_goal* get_last_goal() const; // 0x005DC8F0 (.h:81)
     bool plan_continues_after_current_action() const; // 0x005DC900 (.h:83)

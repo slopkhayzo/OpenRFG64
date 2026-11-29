@@ -32,6 +32,7 @@
 #include "debug_view_ps.h"
 #include "radiance_view_ps.h"
 #include "fog_composite_ps.h"
+#include "tint_composite_ps.h"
 #include "fullscreen_vs.h"
 #include "pattern_ps.h"
 
@@ -63,6 +64,8 @@ struct Gpu {
     ID3D11PixelShader* radiance_ps = nullptr;  // DebugView 3
     ID3D11PixelShader* fog_ps = nullptr;       // the volumetric fog over the lit scene
     ID3D11BlendState* fog_blend = nullptr;     // ONE, SRC_ALPHA: the scene times the fog's transmittance plus its light
+    ID3D11PixelShader* tint_ps = nullptr;      // OpenRFG64: what is seen through clear glass, multiplied into the lit scene
+    ID3D11BlendState* tint_blend = nullptr;    // ZERO, SRC_COLOR (rgb only): the scene times the glass's colour
     ID3D11BlendState* blend_alpha = nullptr;  // the debug view over the frame
     ID3D11Buffer* cb = nullptr;
     ID3D11BlendState* write_r = nullptr;   // AO only
@@ -351,6 +354,22 @@ bool make_gpu(ID3D11Device* dev) {
                                                   D3D11_COLOR_WRITE_ENABLE_BLUE;
         hr = dev->CreateBlendState(&d, &g_gpu.fog_blend);
     }
+    // OpenRFG64: the glass's tint (GI.GlassTint); without it the glass keeps the game's look
+    if (SUCCEEDED(hr) && FAILED(dev->CreatePixelShader(g_tint_composite_ps, sizeof(g_tint_composite_ps), nullptr, &g_gpu.tint_ps)))
+        g_gpu.tint_ps = nullptr;
+    if (SUCCEEDED(hr) && g_gpu.tint_ps) {
+        D3D11_BLEND_DESC d{};
+        d.RenderTarget[0].BlendEnable = TRUE;
+        d.RenderTarget[0].SrcBlend = D3D11_BLEND_ZERO;
+        d.RenderTarget[0].DestBlend = D3D11_BLEND_SRC_COLOR;
+        d.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+        d.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ZERO;
+        d.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
+        d.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        d.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN |
+                                                  D3D11_COLOR_WRITE_ENABLE_BLUE;
+        if (FAILED(dev->CreateBlendState(&d, &g_gpu.tint_blend))) g_gpu.tint_blend = nullptr;
+    }
     if (SUCCEEDED(hr)) {
         D3D11_BUFFER_DESC bd{16, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
         hr = dev->CreateBuffer(&bd, nullptr, &g_gpu.cb);
@@ -576,6 +595,11 @@ bool host_frame(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint8_t* scene, ID3
     // the materials' textures (mirror/textures.h): the copies the core can take now sent, a few more recorded before this
     // frame's fence A
     textures::on_seam(dev, ctx, n, rfgrt_ipc::load64(&link.block()->host_submitted));
+    // OpenRFG64: while the game is paused (game_is_paused: Game_paused_count > 0) the core runs no passes and leaves its
+    // outputs as they were (rtcore.cpp); 0 where the plugin has no address for the count (the retail builds). F11's vanilla
+    // view (g_vanilla) idles it the same way, as 2: nothing of the core is shown, so its passes were GPU time for nothing.
+    const bool game_paused = rfg::rva::Game_paused_count && rfg::global<volatile int>(rfg::rva::Game_paused_count) > 0;
+    link.block()->game_paused = game_paused ? 1 : g_vanilla ? 2 : 0;
     ctx4->Signal(link.fence_a(), UINT64(n));
     ctx->Flush();  // the signal reaches the GPU now, so the core's queued work can start
     rfgrt_ipc::Block* b = link.block();
@@ -702,7 +726,11 @@ void on_seam(uint8_t* graphics, uint8_t* scene) {
         gi::on_seam(dev, ctx, w, h, core_ok ? link.irradiance_srv() : nullptr, core_ok ? link.reflection_srv() : nullptr,
                     core_ok ? link.glass_srv() : nullptr, core_ok ? link.glass_refl_srv() : nullptr,
                     core_ok && link.block()->host_fog ? link.fog_srv() : nullptr, core_ok ? link.sun_tint_srv() : nullptr,
-                    core_ok && link.block()->host_fog ? link.glass_fog_srv() : nullptr);
+                    core_ok && link.block()->host_fog ? link.glass_fog_srv() : nullptr,
+                    // OpenRFG64: the glass's tint. Its multiply is recorded at the end of the scene thread's lit passes,
+                    // before this seam (the list runs after it): it reads what the texture holds then, this frame's once
+                    // the wait on fence B above is done; on a frame the core missed, as the glass's t17 does, its last.
+                    core_ok ? link.view_tint_srv() : nullptr);
         lights::on_seam(answered, core_ok);  // the dynamic lights' masks, bound in this frame's lighting passes
     }
     saved.restore(ctx);
@@ -988,6 +1016,15 @@ void composite_fog(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, uin
     saved.capture(ctx);
     fullscreen(ctx, target, w, h, g_gpu.fog_ps, fog, g_gpu.fog_blend);
     saved.restore(ctx);
+}
+
+bool composite_tint(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, uint32_t w, uint32_t h, ID3D11ShaderResourceView* tint) {
+    if (!g_gpu.ready || !g_gpu.tint_ps || !g_gpu.tint_blend || !ctx || !target || !tint || !w || !h) return false;
+    D3D11StateBlock saved;
+    saved.capture(ctx);
+    fullscreen(ctx, target, w, h, g_gpu.tint_ps, tint, g_gpu.tint_blend);
+    saved.restore(ctx);
+    return true;
 }
 
 void on_core_stop() {

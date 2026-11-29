@@ -8,6 +8,7 @@
 #include "volition/rfg/code/ai/beliefs.h"
 #include "volition/rfg/code/gameplay/gameflow/alert_level_manager.h"
 #include "volition/rfg/code/gamewide/tweak_table.h"
+#include "volition/rfg/code/multi/multi_core/include/multi.h"
 #include "volition/rfg/code/objects/humans/npc.h"
 #include "volition/rfg/code/objects/humans/player.h"
 #include "volition/vlib/code/math/vector3.h"
@@ -226,9 +227,10 @@ bool player_attack_limiter_request(const npc* np)
 // 0x005F0760 (:386)
 bool player_attack_limiter_check(const npc* np)
 {
-    // Original bug kept: the loop runs to Last_npc_limit, so it also reads records past
+    // Original bug (fixed below): the loop ran to Last_npc_limit, so it also read records past
     // Num_player_attack_limiter_records, which can hold a handle from before they were dropped.
-    for (int i = 0; i < Last_npc_limit; ++i)
+    const int num_records = Multiplayer ? Last_npc_limit : Num_player_attack_limiter_records; // Deviation (OpenRFG): live records only (single player)
+    for (int i = 0; i < num_records; ++i)
     {
         if (Player_attack_limiter_records[i].npc_handle == np->get_handle())
         {

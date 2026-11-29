@@ -8,14 +8,17 @@
 #include "volition/rfg/code/ai/ai_system.h"
 #include "volition/rfg/code/ai/formation.h"
 #include "volition/rfg/code/ai/formation_internal.h"
+#include "volition/rfg/code/ai/percept.h"
 #include "volition/rfg/code/ai/vehicle/ai_vehicle_logic.h"
 #include "volition/rfg/code/havok/havok.h"
 #include "volition/rfg/code/level/world.h"
+#include "volition/rfg/code/multi/multi_core/include/multi.h"
 #include "volition/rfg/code/objects/humans/npc.h"
 #include "volition/rfg/code/objects/object_convoy.h"
 #include "volition/rfg/code/objects/object_squad.h"
 #include "volition/rfg/code/pathfinding/nav_cell.h"
 #include "volition/rfg/code/vehicle/vehicle_class.h"
+#include "volition/rfg/code/vehicle_ai/vehicle_ai.h"
 #include "volition/vlib/code/math/floating.h"
 #include "volition/vlib/code/math/ix.h"
 #include "volition/vlib/code/os/frametime.h"
@@ -412,6 +415,18 @@ bool ai_do_follow_frame(npc* np, unsigned int formation_handle, human_stances st
     {
         return false;
     }
+    // OpenRFG: a follower of the player that stands in the player's line of fire steps out of it sideways at a jog
+    // (the navmesh check below slides it along an edge in the way). This frame's movement is set here every frame, so
+    // the step lasts as long as it is in the line.
+    vector out_of_fire;
+    if (object_is_local_player(leader) && ai_in_player_line_of_fire(np, &out_of_fire))
+    {
+        params.desired_dir = out_of_fire;
+        if (params.desired_speed < 2.5f) // m/s
+        {
+            params.desired_speed = 2.5f;
+        }
+    }
     nav_cell* cell = nullptr;
     if (ai->perception.is_on_navmesh(np, &cell, 1.25f))
     {
@@ -473,6 +488,42 @@ bool ai_do_follow_frame(npc* np, unsigned int formation_handle, human_stances st
 }
 
 // 0x006A07E0 (:1177)
+// OpenRFG (single player only): a player squad vehicle drives at its slot near the player at the slot's speed plus a
+// catch-up term, and a speed of 0 (the slot reached or behind it) goes to ai_vehicle_override_speed, which then clears
+// the cap: the driver goes back to its path's full speed and runs into the player when they brake or turn. Here, while
+// the leader is within 25 m and inside 60 degrees of the vehicle's heading, the speed is capped at the slot's speed +
+// 0.6 per metre over a 10 m gap (centre to centre), and a cap of 0 is kept as a stop (brake) instead of being cleared.
+// True when speed is to be set as is, 0 included.
+static bool squad_follow_gap_speed(const vehicle* vp, const follow_information* info, float& speed)
+{
+    if (Multiplayer || info->my_leader == nullptr || vp->vai.vai_flags.m_jumping != 0)
+    {
+        return false;
+    }
+    vector to_leader(info->my_leader->pos.x - vp->pos.x, 0.0f, info->my_leader->pos.z - vp->pos.z);
+    const float dist = to_leader.mag();
+    if (!(dist > 0.01f && dist < 25.0f))
+    {
+        return false;
+    }
+    vector forward(vp->orient.fvec.x, 0.0f, vp->orient.fvec.z);
+    forward.normalize_safe();
+    if ((forward.x * to_leader.x + forward.z * to_leader.z) / dist <= 0.5f)
+    {
+        return false;
+    }
+    float cap = info->formation_speed + (dist - 10.0f) * 0.6f;
+    if (cap < 0.0f)
+    {
+        cap = 0.0f;
+    }
+    if (speed > cap)
+    {
+        speed = cap;
+    }
+    return true;
+}
+
 bool ai_vehicle_do_follow_frame(npc* np, vehicle* vp, unsigned int formation_handle)
 {
     ai_system* ai = np->get_ai();
@@ -521,7 +572,14 @@ bool ai_vehicle_do_follow_frame(npc* np, vehicle* vp, unsigned int formation_han
         {
             speed = 0.0f;
         }
-        ai_vehicle_override_speed(vp, speed);
+        if (squad_follow_gap_speed(vp, info, speed))
+        {
+            vehicle_ai_set_speed_override(&vp->vai, speed); // 0 here brakes (m_override_stop) instead of clearing the cap
+        }
+        else
+        {
+            ai_vehicle_override_speed(vp, speed);
+        }
         // From the asm: the decompile merges this call with the one below. 4 m is the arrival distance.
         return ai_vehicle_travel_to_a_point_do_frame(np, vp, info->formation_pos, 0xFFFFFFFFFFFFFFFFull, false, 4.0f, far_behind, false, false, true) != AI_RESULT_FAILURE;
     }

@@ -3265,7 +3265,7 @@ void squad_pre_mission_clean_up()
 
 // 0x00A70D80 (:4997): after a mission: VIPs go, squads with a special NPC or hostile to the player go when mission created
 // or close, then hostile NPCs within 50 m and vehicles flagged for it or left without a squad.
-// Original bug kept: a squad without a definition reads through null, and so does the vehicle pass without a player.
+// Original bug (fixed below): a squad without a definition read through null, and so did the vehicle pass without a player.
 void squad_mission_clean_up()
 {
     const int num_npcs = World.get_num_objects<npc>();
@@ -3282,6 +3282,10 @@ void squad_mission_clean_up()
     {
         object_squad* squad = World.get_object<object_squad>(i);
         const squad_definition* definition = squad->definition;
+        if (definition == nullptr)
+        {
+            continue; // Deviation (OpenRFG): no definition, nothing to test.
+        }
         bool clean_up = definition->special_npc_info != nullptr;
         if (!clean_up && Player != nullptr && clean_up_teams_are_enemies(Player->current_team, definition->squad_team))
         {
@@ -3299,7 +3303,7 @@ void squad_mission_clean_up()
                 continue;
             }
             vehicle* vp = np->vehicle_handle != 0xFFFFFFFF ? World.object_from_handle<vehicle>(np->vehicle_handle) : nullptr;
-            if (vp != nullptr && (vehicle_passenger_get_seat(vp, np) == VSI_DRIVER || Player->vehicle_handle != vp->get_handle()))
+            if (vp != nullptr && (vehicle_passenger_get_seat(vp, np) == VSI_DRIVER || Player == nullptr || Player->vehicle_handle != vp->get_handle()))
             {
                 World.destroy_object(vp, false);
             }
@@ -3325,7 +3329,7 @@ void squad_mission_clean_up()
         if (!destroy && vp->squad_handle != 0xFFFFFFFF)
         {
             const object_squad* squad = World.object_from_handle<object_squad>(vp->squad_handle);
-            destroy = (squad == nullptr || squad->obj_flags.destroyed) && vp->get_handle() != pp->vehicle_handle && vp->get_handle() != pp->last_vehicle_driven;
+            destroy = (squad == nullptr || squad->obj_flags.destroyed) && (pp == nullptr || (vp->get_handle() != pp->vehicle_handle && vp->get_handle() != pp->last_vehicle_driven));
         }
         if (destroy)
         {

@@ -560,9 +560,12 @@ bool object_effect::stream(bool load)
     vfx_effect* effect_p = get_vfx_effect();
     if (effect_p != nullptr)
     {
-        // Original bug kept: rfg.exe reads the tint through a null district (address 0x13C) when the position has
-        // no district and there is no default one.
-        effect_p->set_effect_material_tint(district_p->get_vfx_tint());
+        // Original bug (fixed below): rfg.exe read the tint through a null district (address 0x13C) when the position had
+        // no district and there was no default one.
+        if (district_p != nullptr) // Deviation (OpenRFG): no district, no tint
+        {
+            effect_p->set_effect_material_tint(district_p->get_vfx_tint());
+        }
     }
     return true;
 }

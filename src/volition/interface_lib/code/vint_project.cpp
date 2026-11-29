@@ -461,8 +461,8 @@ bool vint_project_set_resolution_mode_surname(int _index, const char* _surname)
     {
         return false;
     }
-    // Original bug kept: writes the mode after the last one instead of _index.
-    strncpy_safe(Resolution_modes[Num_resolution_modes].id, _surname, 32);
+    // Original bug (fixed below): wrote the mode after the last one instead of _index.
+    strncpy_safe(Resolution_modes[_index].id, _surname, 32); // Deviation (OpenRFG): the mode asked for
     return true;
 }
 
@@ -666,7 +666,11 @@ int vint_project_find_best_res_mode(const vector2i& _screen_dims, const char* _l
         }
     }
 
-    // Original bug kept: with no modes, mode -1 is read.
+    // Original bug (fixed below): with no modes, mode -1 was read.
+    if (best < 0)
+    {
+        best = 0; // Deviation (OpenRFG): the first slot rather than the one before it
+    }
     float scale_x = (float)((double)(float)_screen_dims.x / (double)(float)Resolution_modes[best].hres);
     float scale_y = (float)((double)(float)_screen_dims.y / (double)(float)Resolution_modes[best].vres);
     Vint_res_scales[VINT_RES_SCALE_FILL].x = scale_x;
@@ -785,8 +789,8 @@ bool vint_project_settings_add_bmp_peg(const char* bmp_name)
     {
         return false;
     }
-    // Original bug kept: copies up to 128 bytes into a 64-byte name (overflowing into the next one).
-    strncpy_safe(Vint_project_settings.peg_name[index], bmp_name, 128);
+    // Original bug (fixed below): copied up to 128 bytes into a 64-byte name (overflowing into the next one).
+    strncpy_safe(Vint_project_settings.peg_name[index], bmp_name, sizeof(Vint_project_settings.peg_name[index])); // Deviation (OpenRFG): bounded
     return true;
 }
 

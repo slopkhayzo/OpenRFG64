@@ -176,7 +176,11 @@ bool vint_element_bitmap::set_image(const vint_variant& _val, int _index)
         {
             bitmap->add_ref();
         }
-        // Original bug kept: an unknown handle goes on with no bitmap (get_dimensions reads through null).
+        // Original bug (fixed below): an unknown handle went on with no bitmap (get_dimensions read through null).
+        if (bitmap == nullptr)
+        {
+            return false; // Deviation (OpenRFG): as the other unknown cases
+        }
         break;
     case VINT_PROP_TYPE_STRING:
         bitmap = vint_resource_bitmap::load((const char*)_val);

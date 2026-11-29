@@ -15,6 +15,17 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(WARNING "OpenRFG: building 64-bit (experimental). Platform DLLs are replaced by stand-ins.")
     add_compile_definitions(OPENRFG_X64=1)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/FI${CMAKE_SOURCE_DIR}/src/openrfg_x64.h>)
+    # Speed (OpenRFG64): incremental linking pads every call through a jump thunk: off. /OPT stays at /DEBUG's default
+    # (NOREF, NOICF): the plugins look functions up by name in the PDB, and folding identical bodies would make names
+    # ambiguous. Inlining stays /Ob1 (only what is marked inline): the plugins' handlers tell the game's call sites
+    # apart by the function they lie in (hooks::caller against rfg::rva/size: rfg_do_frame's frametime_calculate call,
+    # object_mover_process_explosion_hit, the geometry creators), and /Ob2 would move those calls into other functions
+    # without an error. No /fp:fast: floats unchanged.
+    if(MSVC)
+        foreach(_kind EXE SHARED MODULE)
+            string(REPLACE "/INCREMENTAL" "/INCREMENTAL:NO" CMAKE_${_kind}_LINKER_FLAGS_RELWITHDEBINFO "${CMAKE_${_kind}_LINKER_FLAGS_RELWITHDEBINFO}")
+        endforeach()
+    endif()
 else()
     set(OPENRFG_X64 OFF)
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/FI${CMAKE_SOURCE_DIR}/src/openrfg_x64.h>)
@@ -38,6 +49,9 @@ if(MSVC)
 	# add_compile_options(/wd) # 
     # Volition code relies on char being signed and on MSVC's x86 struct packing; keep the defaults.
 endif()
+
+# The NVIDIA SDKs (DLSS, Streamline, PhysX), kept outside the project folder (cmake/openrfg_sdks.cmake).
+include(cmake/openrfg_sdks.cmake)
 
 add_subdirectory(external)
 add_subdirectory(src)

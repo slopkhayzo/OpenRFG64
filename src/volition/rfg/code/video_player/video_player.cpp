@@ -638,7 +638,8 @@ int video_player_play(const char* filename, video_play_mode play_mode, int x, in
     {
         if (!video_player_video_exists(filename, &found_info))
         {
-            // Original bug kept: the tracker stays allocated (eight missing files use up the pool).
+            // Original bug (fixed below): the tracker stayed allocated (eight missing files used up the pool).
+            Video_tracker_pool.free(tracker); // Deviation (OpenRFG): handed back
             return 0;
         }
     }
@@ -1060,12 +1061,16 @@ int video_player_get_frame_rate(int video_handle)
 void video_player_system_shutdown()
 {
     Video_tracker_pool.thread_access.enter();
-    for (video_tracker* tracker = Video_tracker_pool.get_first(0); tracker != nullptr; tracker = Video_tracker_pool.get_next(tracker))
+    video_tracker* next_tracker = nullptr;
+    for (video_tracker* tracker = Video_tracker_pool.get_first(0); tracker != nullptr; tracker = next_tracker)
     {
+        next_tracker = Video_tracker_pool.get_next(tracker);
         if (tracker->type == VT_BINK)
         {
-            // Original bug kept: the tracker keeps the closed handle and is not freed.
+            // Original bug (fixed below): the tracker kept the closed handle and was not freed.
             BinkClose(tracker->bink_handle);
+            tracker->bink_handle = nullptr;
+            Video_tracker_pool.free(tracker); // Deviation (OpenRFG): handed back
         }
     }
     Video_tracker_pool.thread_access.leave();

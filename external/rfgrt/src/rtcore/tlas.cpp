@@ -150,6 +150,8 @@ uint32_t Tlas::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
         d.InstanceID = i & 0xFFFFFF;
         // mask 1: drawn in the main pass; 2: drawn only as distortion or additive (no depth, no shadow)
         d.InstanceMask = (s.flags & (kPassDistortionOnly | kPassAdditive)) ? 0x02 : 0x01;
+        // OpenRFG64: the stitch pieces' skirts, for the reflection rays alone (frame_scene.h kKindSkirt)
+        if (s.kind == rfgrt_frame::kKindSkirt) d.InstanceMask = 0x08;
         d.InstanceContributionToHitGroupIndex = 0;
         d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
         // Glass (any transparent material) lets rays through (shaders/rt_query.hlsli): an instance drawing some is
@@ -187,6 +189,16 @@ uint32_t Tlas::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
                 d.InstanceContributionToHitGroupIndex = glass & 0x7FFFFFu;
                 d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
                 ++stats.glass_partial;
+            }
+        }
+        // OpenRFG64: an alpha-tested material (fences, grates: kMaterialAlphaTest) makes the instance non-opaque too, so
+        // the rays test its texture's alpha (materials.hlsli rtq_solid_at); its glass bits stay as they are (0 without)
+        if (d.Flags & D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE) {
+            const uint32_t alpha_entries = scene.mesh_alpha(s.mesh_id);
+            uint32_t alpha_geometries = 0;
+            if (alpha_entries && scene.material_geometries(s.mesh_id, s.submesh, alpha_entries, &alpha_geometries)) {
+                d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
+                ++stats.alpha_instances;
             }
         }
         d.AccelerationStructure = blas;

@@ -154,7 +154,8 @@ static object_effect* vehicle_effect_from_handle(unsigned int handle)
     return handle != 0xFFFFFFFF ? World.object_from_handle<object_effect>(handle) : NULL;
 }
 
-// A vehicle from a handle; rfg.exe's checks inlined everywhere. Original bug kept by the callers that do not test it.
+// A vehicle from a handle; rfg.exe's checks inlined everywhere. Original bug (fixed in the callers): two callers did not
+// test it.
 static vehicle* vehicle_from_handle(unsigned int v_handle)
 {
     return v_handle != 0xFFFFFFFF ? World.object_from_handle<vehicle>(v_handle) : NULL;
@@ -516,12 +517,12 @@ void vehicle_turret_turn_off_components(vehicle* vp, vehicle_component* vcp)
 void vehicle_build_turrets(vehicle* vp)
 {
     vehicle::resource_dependent_data* rdd = vp->rdd.is_loaded() ? vp->rdd.get_data() : NULL;
-    // the mesh's turret components, and whether a mount below uses each. Original bug kept: 6 at most, no bound.
+    // the mesh's turret components, and whether a mount below uses each. Original bug (fixed below): 6 at most, no bound.
     unsigned int turret_components[6];
     int component_used[6];
     unsigned int num_turret_components = 0;
     for (unsigned int i = 0; i < rdd->m_num_components; i++) {
-        if (rdd->m_components[i].get_data()->m_type == VCT_TURRET) {
+        if (rdd->m_components[i].get_data()->m_type == VCT_TURRET && num_turret_components < 6) { // Deviation (OpenRFG): bounded
             turret_components[num_turret_components] = i;
             component_used[num_turret_components] = 0;
             num_turret_components++;
@@ -1108,11 +1109,11 @@ static void vehicle_setup_collision_filter_ascension(hkArray<unsigned int,hkCont
 // 0x00B76E10 (:2247)
 static void vehicle_setup_collision_filter_due_to_variant_cms(hkArray<unsigned int,hkContainerHeapAllocator>& initial_collision_filters, const vehicle::resource_dependent_data* const v_rdd, const unsigned int chassis_collision_filter, const unsigned int wheel_proxy_collision_filter, const unsigned int hull_collision_filter)
 {
-    // breadth first from the root components. Original bug kept: 66 entries, no bound.
+    // breadth first from the root components. Original bug (fixed below): 66 entries, no bound.
     const vehicle_component* queue[66];
     unsigned int queue_size = 0;
     for (unsigned int i = 0; i < v_rdd->m_num_components; i++) {
-        if (v_rdd->m_components[i].get_data()->m_parent_index == 0xFFFFFFFF) {
+        if (v_rdd->m_components[i].get_data()->m_parent_index == 0xFFFFFFFF && queue_size < 66) { // Deviation (OpenRFG): bounded
             queue[queue_size++] = &v_rdd->m_components[i];
         }
     }
@@ -1396,8 +1397,8 @@ bool vehicle::attach_index_is_valid(int index)
     hkpRigidBody* body = havok_body_get_pointer(havok_handle);
     if (body != NULL) {
         havok_filter_shape_collection* collection = havok_filter_shape_collection_get_from_rigid_body(body);
-        // Original bug kept: "<=" lets one past the last child through.
-        if (collection != NULL && index <= collection->getNumChildShapes() + (int)collection->m_numDisabledChildren) {
+        // Original bug (fixed below): "<=" let one past the last child through.
+        if (collection != NULL && index < collection->getNumChildShapes() + (int)collection->m_numDisabledChildren) { // Deviation (OpenRFG): "<"
             return true;
         }
     }
@@ -1812,7 +1813,7 @@ bool vehicle::stream(bool load)
             }
         }
         vehicle_cover_destroy_nodes();
-        // Original bug kept: the fire effect's handle is cleared through the smoke's slot.
+        // Original bug (fixed below): the fire effect's handle was cleared through the smoke's slot.
         const unsigned int smoke = m_damage_areas[0].m_effect_instances[0];
         if (smoke != 0xFFFFFFFF) {
             m_damage_areas[0].m_effect_instances[0] = 0xFFFFFFFF;
@@ -1823,7 +1824,7 @@ bool vehicle::stream(bool load)
         }
         const unsigned int fire = m_damage_areas[0].m_effect_instances[1];
         if (fire != 0xFFFFFFFF) {
-            m_damage_areas[0].m_effect_instances[0] = 0xFFFFFFFF;
+            m_damage_areas[0].m_effect_instances[1] = 0xFFFFFFFF; // Deviation (OpenRFG): the fire's own slot
             object_effect* effect = World.object_from_handle<object_effect>(fire);
             if (effect != NULL) {
                 effect->stop(object_effect::SS_STOP_EMITTING);
@@ -1852,8 +1853,9 @@ bool vehicle::stream(bool load)
                 m_exhaust_effect_burst[i] = 0xFFFFFFFF;
             }
         }
-        // Original bug kept: without loaded data these read through null.
-        for (unsigned int i = 0; i < data->m_num_components; i++) {
+        // Original bug (fixed below): without loaded data these read through null.
+        // Deviation (OpenRFG): each use of data below checks it.
+        for (unsigned int i = 0; data != NULL && i < data->m_num_components; i++) {
             if (data->m_components[i].m_renderable_instance_p != NULL) {
                 data->m_components[i].m_renderable_instance_p->release();
                 data->m_components[i].m_renderable_instance_p = NULL;
@@ -1867,13 +1869,13 @@ bool vehicle::stream(bool load)
         if (m_mesh_deform_pending_list != NULL) {
             mesh_deform_free_deform_spheres(&m_mesh_deform_pending_list);
         }
-        for (unsigned int i = 0; i < data->m_num_components; i++) {
+        for (unsigned int i = 0; data != NULL && i < data->m_num_components; i++) {
             if (data->m_components[i].m_mesh_deform_pending_list != NULL) {
                 mesh_deform_free_deform_spheres(&data->m_components[i].m_mesh_deform_pending_list);
                 data->m_components[i].m_mesh_deform_pending_list = NULL;
             }
         }
-        if (data->rig != NULL) {
+        if (data != NULL && data->rig != NULL) {
             vanim_delete(vp);
             vp = NULL;
             if (-1 < aim_handle) {
@@ -2322,7 +2324,8 @@ int vehicle_get_num_seats(const vehicle* vp)
 // 0x00B77750 (:4811)
 int vehicle_get_num_seats(unsigned int v_handle)
 {
-    return vehicle_get_num_seats(vehicle_from_handle(v_handle));
+    const vehicle* vp = vehicle_from_handle(v_handle);
+    return vp != NULL ? vehicle_get_num_seats(vp) : 0; // Deviation (OpenRFG): null check
 }
 
 // 0x00B77790 (:4821)
@@ -2457,7 +2460,8 @@ int vehicle_get_num_passengers(const vehicle* vp)
 // 0x00B779C0 (:5047)
 int vehicle_get_num_passengers(unsigned int v_handle)
 {
-    return vehicle_get_num_passengers(vehicle_from_handle(v_handle));
+    const vehicle* vp = vehicle_from_handle(v_handle);
+    return vp != NULL ? vehicle_get_num_passengers(vp) : 0; // Deviation (OpenRFG): null check
 }
 
 // 0x00B779F0 (:5062)
@@ -3432,8 +3436,9 @@ bool vehicle::get_tag_local_coords(int tag_index, vector& tag_pos, matrix* tag_o
         if (!Vehicle_deformation_enabled || m_tag_deform_weights[tag] == 0) {
             return true;
         }
-        // Original bug kept: the weight is read at the whole tag index, which here equals the tag.
-        const float weight = mesh_deform_weight_convert(m_tag_deform_weights[tag_index]);
+        // Original bug (fixed below): the weight was read at the whole tag index (equal to the tag only when its
+        // "which" byte is 0).
+        const float weight = mesh_deform_weight_convert(m_tag_deform_weights[tag]); // Deviation (OpenRFG): the tag, as tested above
         const vehicle_subinfo::mesh_tag_deformation_offset& offset = data->sub_info->m_mesh_tag_deformation_offsets[tag];
         tag_pos.x += offset.m_position_offset.x * weight;
         tag_pos.y += offset.m_position_offset.y * weight;
@@ -3708,9 +3713,9 @@ void vehicle_flip_upside_down(unsigned int handle, bool flip_45_degrees)
     if (flip_45_degrees) {
         new_orient = vp->orient;
         new_pos = vp->pos;
-        // Original bug kept: a world height of 2, not a lift of 2.
+        // Original bug (fixed below): a world height of 2, not a lift of 2.
         if (vp->m_flags.m_wheels_on_ground != 0 && 0.8f < vp->orient.uvec.y) {
-            new_pos.y = 2.0f;
+            new_pos.y += 2.0f; // Deviation (OpenRFG): lift by 2 m
         }
         new_orient.rotate_around_local_vector(vp->orient.fvec, 0.7853982f); // 45 degrees
     }
@@ -4216,8 +4221,11 @@ void vehicle_freeze(unsigned int v_handle)
     body->setLinearVelocity(zero);
     body->setAngularVelocity(zero);
     if (vp->get_sub_type() == OT_SUB_VEHICLE_AUTO) {
-        // Original bug kept: no check that the automobile's data is loaded.
-        hk_custom_vehicle_instance* instance = ((automobile*)vp)->a_rdd.get_data()->m_hk_vehicle_instance;
+        // Original bug (fixed below): no check that the automobile's data is loaded.
+        hk_custom_vehicle_instance* instance = ((automobile*)vp)->a_rdd.is_loaded() ? ((automobile*)vp)->a_rdd.get_data()->m_hk_vehicle_instance : NULL;
+        if (instance == NULL) { // Deviation (OpenRFG): nothing to stop without the instance
+            return;
+        }
         instance->set_accelerator_pedal_input(0.0f);
         instance->set_forward_or_reverse_accelerator(0.0f);
         instance->set_handbrake_on(true);
@@ -4327,8 +4335,8 @@ void vehicle_set_destroy_trigger(unsigned int v_handle, unsigned short func_hand
 // 0x00B799A0 (:8632)
 unsigned int vehicle_get_number_of_components(unsigned int v_handle)
 {
-    vehicle* vp = vehicle_from_handle(v_handle); // Original bug kept: not checked for null
-    return vp->rdd.is_loaded() ? vp->rdd.get_data()->m_num_components : 0;
+    vehicle* vp = vehicle_from_handle(v_handle); // Original bug (fixed below): not checked for null
+    return vp != NULL && vp->rdd.is_loaded() ? vp->rdd.get_data()->m_num_components : 0;
 }
 
 // 0x00B799E0 (:8651)
@@ -4369,8 +4377,10 @@ void vehicle_set_components_strongest(unsigned int v_handle, bool strongest)
 // 0x00B79A70 (:8715)
 void vehicle_set_hit_points(unsigned int v_handle, unsigned int hit_points)
 {
-    vehicle* vp = vehicle_from_handle(v_handle); // Original bug kept: without one it writes through null
-    vp->m_damage_areas[0].m_hit_points = hit_points;
+    vehicle* vp = vehicle_from_handle(v_handle); // Original bug (fixed below): without one it writes through null
+    if (vp != NULL) {
+        vp->m_damage_areas[0].m_hit_points = hit_points;
+    }
 }
 
 // 0x00B79AB0 (:8729)
@@ -5077,9 +5087,12 @@ void vehicle_do_frame_postsim(vehicle* vp)
     hk_custom_vehicle_raycast_wheel_collide* wheel_collide = NULL;
     hkpAabbPhantom* phantom = NULL;
     if (vp->get_sub_type() == OT_SUB_VEHICLE_AUTO) {
-        // Original bug kept: not checked for loaded data; automobile's stream code keeps it in step with rdd.
-        wheel_collide = (hk_custom_vehicle_raycast_wheel_collide*)((automobile*)vp)->a_rdd.get_data()->m_hk_vehicle_instance->m_wheelCollide;
-        phantom = wheel_collide->m_phantom;
+        // Original bug (fixed below): not checked for loaded data; automobile's stream code keeps it in step with rdd.
+        const automobile* ap = (const automobile*)vp;
+        if (ap->a_rdd.is_loaded() && ap->a_rdd.get_data()->m_hk_vehicle_instance != NULL) { // Deviation (OpenRFG): checked
+            wheel_collide = (hk_custom_vehicle_raycast_wheel_collide*)ap->a_rdd.get_data()->m_hk_vehicle_instance->m_wheelCollide;
+            phantom = wheel_collide != NULL ? wheel_collide->m_phantom : NULL;
+        }
     }
     const vehicle_subinfo* sub_info = data->sub_info;
     float spline_travel[4];
@@ -5103,9 +5116,10 @@ void vehicle_do_frame_postsim(vehicle* vp)
     }
     if (sub_info->m_num_splines != 0 && -1 < data->track_pad_component_id) {
         if (!body->isActive() && vp->m_flags.fixed_motion == 0) {
-            // Original bug kept: the pointer stays, so update_render frees it a second time.
+            // Original bug (fixed below): the pointer stayed, so update_render freed it a second time.
             if (data->spline_render_update != NULL) {
                 vehicle_render_free_spline_render_update(data->spline_render_update);
+                data->spline_render_update = NULL; // Deviation (OpenRFG): no second free
             }
         }
         else {
@@ -5764,8 +5778,11 @@ void vehicle_set_controls_when_abandoned(const vehicle* vp)
 // 0x00B8D4F0 (:11199)
 void vehicle_set_controls_when_abandoned(unsigned int v_handle)
 {
-    // Original bug kept: not checked for null.
-    vehicle_set_controls_when_abandoned((const vehicle*)vehicle_from_handle(v_handle));
+    // Original bug (fixed below): not checked for null.
+    const vehicle* vp = vehicle_from_handle(v_handle);
+    if (vp != NULL) {
+        vehicle_set_controls_when_abandoned(vp);
+    }
 }
 
 // 0x00BB75D0 (:11206)

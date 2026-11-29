@@ -227,7 +227,8 @@ static unsigned int vint_string_parse_insertions(wchar_t* _dest, const wchar_t* 
     char* narrow = (char*)Vint_temp_mempool->alloc(0x400, 0);
     if (wide == nullptr || narrow == nullptr)
     {
-        // Original bug kept: the temp pool is not restored
+        // Original bug (fixed below): the temp pool was not restored
+        Vint_temp_mempool->restore_to_mark(mark); // Deviation (OpenRFG): restored
         return 0;
     }
     wchar_t* out = _dest;
@@ -1156,8 +1157,8 @@ bool vint_element_text::set_leading(const vint_variant& _val, int _index)
     {
         leading = 128;
     }
-    // Original bug kept: 128 does not fit the signed char and becomes -128
-    m_text_params.leading = (signed char)leading;
+    // Original bug (fixed below): 128 does not fit the signed char and became -128
+    m_text_params.leading = (signed char)(leading > 127 ? 127 : leading); // Deviation (OpenRFG): clamped to 127
     m_text_is_dirty = true;
     return true;
 }

@@ -64,7 +64,7 @@ havok_closest_wheel_ray_hit_collector::~havok_closest_wheel_ray_hit_collector()
 void havok_closest_wheel_ray_hit_collector::addRayHit(const hkpCdBody& cd_body, const hkpShapeRayCastCollectorOutput& hitInfo)
 {
     const hkpCollidable* collidable = cd_body.getRootCollidable();
-    // Original bug kept: a null owner_vehicle_instance passes the first test and is then dereferenced.
+    // Original bug (fixed below): a null owner_vehicle_instance passed the first test and was then dereferenced.
     if (owner_vehicle_instance != NULL)
     {
         const hkpCollidable* chassis = owner_vehicle_instance->m_entity->getCollidable();
@@ -78,7 +78,7 @@ void havok_closest_wheel_ray_hit_collector::addRayHit(const hkpCdBody& cd_body, 
     {
         return;
     }
-    if (owner_vehicle_instance->get_is_infinite_mass() && !wheel_hit_allowed_for_infinite_mass(wp))
+    if (owner_vehicle_instance != NULL && owner_vehicle_instance->get_is_infinite_mass() && !wheel_hit_allowed_for_infinite_mass(wp)) // Deviation (OpenRFG): null check
     {
         return;
     }
@@ -116,7 +116,7 @@ havok_closest_linear_wheel_cast_collector::~havok_closest_linear_wheel_cast_coll
 void havok_closest_linear_wheel_cast_collector::addCdPoint(const hkpCdPoint& point)
 {
     const hkpCollidable* collidable = point.m_cdBodyB.getRootCollidable();
-    // Original bug kept: a null owner_vehicle_instance passes the first test and is then dereferenced.
+    // Original bug (fixed below): a null owner_vehicle_instance passed the first test and was then dereferenced.
     if (owner_vehicle_instance != NULL)
     {
         const hkpCollidable* chassis = owner_vehicle_instance->m_entity->getCollidable();
@@ -130,7 +130,7 @@ void havok_closest_linear_wheel_cast_collector::addCdPoint(const hkpCdPoint& poi
     {
         return;
     }
-    if (owner_vehicle_instance->get_is_infinite_mass() && !wheel_hit_allowed_for_infinite_mass(wp))
+    if (owner_vehicle_instance != NULL && owner_vehicle_instance->get_is_infinite_mass() && !wheel_hit_allowed_for_infinite_mass(wp)) // Deviation (OpenRFG): null check
     {
         return;
     }

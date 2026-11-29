@@ -196,9 +196,10 @@ void hud_icon_render()
                         }
                         color icon_color = icon->icon_color;
                         color text_color = icon->text_color;
-                        // Original bug kept: the text's alpha comes from the icon's alpha, already faded, faded again.
+                        // Original bug (fixed below): the text's alpha came from the icon's alpha, already faded, faded again.
+                        // Deviation (OpenRFG): fade the text's own alpha once.
                         icon_color.alpha = (unsigned char)(unsigned int)((float)icon->icon_color.alpha * alpha);
-                        text_color.alpha = (unsigned char)(int)((float)icon_color.alpha * alpha);
+                        text_color.alpha = (unsigned char)(int)((float)icon->text_color.alpha * alpha);
                         if (behind_camera)
                         {
                             vector to_camera = pos - Rfg_camera.real_pos;

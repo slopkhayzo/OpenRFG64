@@ -11,6 +11,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "volition/rfg/code/ai/ai_actions.h" // OpenRFG: stalled-driver probe
+#include "volition/rfg/code/ai/ai_rate_limiters.h" // OpenRFG: stalled-driver probe
+#include "volition/rfg/code/ai/ai_system.h" // OpenRFG: stalled-driver probe
+#include "volition/rfg/code/ai/civilian/pedestrian_actions.h" // OpenRFG: stalled-driver probe
+#include "volition/rfg/code/ai/despawn_actions.h" // OpenRFG: stalled-driver probe
+#include "volition/rfg/code/objects/humans/npc.h" // OpenRFG: stalled-driver probe
 #include "volition/rfg/code/destruction/rfg_mover.h"
 #include "volition/rfg/code/havok/havok.h"
 #include "volition/rfg/code/havok/havok_raycast.h"
@@ -18,6 +24,7 @@
 #include "volition/rfg/code/objects/humans/human.h"
 #include "volition/rfg/code/objects/object_debris.h"
 #include "volition/rfg/code/objects/object_path_road.h"
+#include "volition/rfg/code/multi/multi_core/include/multi.h"
 #include "volition/rfg/code/objects/object.h"
 #include "volition/rfg/code/pathfinding/bb_pathfinding.h"
 #include "volition/rfg/code/traffic/traffic.h"
@@ -253,8 +260,15 @@ void vehicle_ai_add_route_segment(vehicle_route_info& route_info, const lane_spl
     }
     else
     {
-        // Original bug kept: the oldest segment falls out, but center_info and bumper_info keep their indices.
+        // Original bug (fixed below): the oldest segment falls out, but center_info and bumper_info kept their indices.
         memmove(&route_info.route[0], &route_info.route[1], 4 * sizeof(route_segment));
+        // Deviation (OpenRFG): shift their indices with the segments (one on the dropped segment stays at 0, the next).
+        if (route_info.center_info.route_index > 0) {
+            route_info.center_info.route_index--;
+        }
+        if (route_info.bumper_info.route_index > 0) {
+            route_info.bumper_info.route_index--;
+        }
         segment = &route_info.route[4];
     }
     segment->flags.terminal = 0;
@@ -1379,6 +1393,110 @@ bool vehicle_in_water(const vehicle* vp)
     return false;
 }
 
+#ifdef OPENRFG_X64
+// OpenRFG diagnostics: logs once when an NPC-driven vehicle has stood still for STALL_LOG_MS, with what the driver's AI
+// and the vehicle AI are waiting on (replan queue, pathfind queue, intersection queue, path flags, last pf failure).
+// Kept in a side table so vehicle_ai keeps rfg.exe's layout.
+static void openrfg_probe_stalled_driver(vehicle* vp)
+{
+    static const int STALL_LOG_MS = 8000;
+    static const int NUM_SLOTS = 256;
+    static const int MAX_PROBES = 16;
+    static const int STALE_MS = 2000; // a slot not touched for this long belongs to a vehicle that is gone
+    struct stall_slot
+    {
+        unsigned int handle;
+        timestamp last_seen;
+        timestamp still_since;
+        bool logged;
+    };
+    static stall_slot Slots[NUM_SLOTS];
+    const unsigned int handle = vp->get_handle();
+    // Linear probing, so vehicles that hash alike don't keep resetting each other's timers.
+    stall_slot* slot = nullptr;
+    stall_slot* free_slot = nullptr;
+    const unsigned int start = (handle ^ (handle >> 8)) % NUM_SLOTS;
+    for (int i = 0; i < MAX_PROBES; i++)
+    {
+        stall_slot* s = &Slots[(start + i) % NUM_SLOTS];
+        if (s->handle == handle && s->last_seen.valid())
+        {
+            slot = s;
+            break;
+        }
+        if (free_slot == nullptr && (!s->last_seen.valid() || s->last_seen.time_since() > STALE_MS))
+        {
+            free_slot = s;
+        }
+    }
+    if (slot == nullptr)
+    {
+        if (free_slot == nullptr)
+        {
+            return;
+        }
+        slot = free_slot;
+        slot->handle = handle;
+        slot->still_since.invalidate();
+        slot->logged = false;
+    }
+    slot->last_seen.set(0);
+    human* driver = vehicle_passenger_in_seat(vp, VSI_DRIVER);
+    if (driver == nullptr || driver->get_sub_type() == 3 || vehicle_is_corpse(vp) || fabsf(vp->forward_velocity) > 0.5f)
+    {
+        slot->still_since.invalidate();
+        slot->logged = false;
+        return;
+    }
+    if (!slot->still_since.valid())
+    {
+        slot->still_since.set(0);
+        return;
+    }
+    if (slot->logged || slot->still_since.time_since() < STALL_LOG_MS)
+    {
+        return;
+    }
+    slot->logged = true;
+    npc* np = static_cast<npc*>(driver);
+    ai_system* ai = np->get_ai();
+    const ai_action* action = ai != nullptr ? ai->planner.get_current_action() : nullptr;
+    int ixc_index = -1;
+    int ixc_size = -1;
+    const bool in_ixc = intersection_controller_openrfg_queue_info(vp, ixc_index, ixc_size);
+    // Parked and guarding vehicles sit still with an NPC inside on purpose; keep the log's 20 lines for drivers that
+    // have no plan, want a replan, are mid drive action or are queued at a junction.
+    const bool driving_action = action == ambient_veh_drive_action::get_instance() || action == drive_despawn_road_action::get_instance();
+    const bool wants_replan = ai != nullptr && ai->planner.openrfg_should_replan();
+    if (ai != nullptr && action != nullptr && !wants_replan && !driving_action && !in_ixc && vp->vai.get_state() == VS_AI_IDLE)
+    {
+        return;
+    }
+    const vehicle_path_info::vehicle_path_flags& pflags = vp->vai.current_path_info.flags;
+    int last_pf = -1;
+    if (vp->vai.pf_failure_history.size() > 0)
+    {
+        last_pf = (int)vp->vai.pf_failure_history[0].result;
+    }
+    const bool waiting = vp->vai.ambient_wait_timer.valid() && !vp->vai.ambient_wait_timer.elapsed();
+    const object* wait_obj = vp->vai.ambient_wait_object != 0xFFFFFFFF ? World.object_from_handle(vp->vai.ambient_wait_object) : nullptr;
+    const char* wait_kind = wait_obj == nullptr ? "none" : (wait_obj->get_obj_type() == OT_HUMAN ? (object_is_player(wait_obj) ? "player" : "human") : (wait_obj->get_obj_type() == OT_VEHICLE ? "vehicle" : "other"));
+    void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+    openrfg_fail_log("veh-stall",
+        "vehicle 0x%X still %d ms at (%.0f, %.0f, %.0f) driver npc 0x%X ai=%s action=%s should_replan=%d locked=%d | "
+        "replan q %d/%d pathfind q %d/%d | vai state=%d target_speed=%.1f override=%.1f desired=%.1f | wait=%d on %s 0x%X | ixc=%d pos %d/%d | road=%d offroad=%d ixc_ok=%d | last pf=%d",
+        handle, slot->still_since.time_since(), vp->pos.x, vp->pos.y, vp->pos.z, np->get_handle(),
+        ai != nullptr ? "yes" : "NONE", action != nullptr ? action->get_name() : "(no plan)",
+        ai != nullptr ? (int)ai->planner.openrfg_should_replan() : -1, ai != nullptr ? (int)ai->planner.openrfg_action_locked() : -1,
+        Ai_replan_rate_limiter.openrfg_queue_pos(np), Ai_replan_rate_limiter.openrfg_queue_count(),
+        Ai_pathfind_rate_limiter.openrfg_queue_pos(np), Ai_pathfind_rate_limiter.openrfg_queue_count(),
+        (int)vp->vai.get_state(), vp->vai.target_speed_to_goal, vp->vai.override_speed, vp->vai.steer_info.desired_vel,
+        (int)waiting, wait_kind, vp->vai.ambient_wait_object,
+        in_ixc ? (int)vp->vai.active_intersection_controller : -1, ixc_index, ixc_size,
+        (int)pflags.road_spline_path, (int)pflags.off_road, (int)pflags.ixc_can_control, last_pf);
+}
+#endif
+
 // 0x00BD0F40 (:3274)
 void vehicle_ai_do_frame(vehicle* vp)
 {
@@ -1387,6 +1505,9 @@ void vehicle_ai_do_frame(vehicle* vp)
     vehicle_process_tire_grip(vp);
     vehicle_ai_check_extra_mass(vp);
     intersection_controller_process_vehicle(vp);
+#ifdef OPENRFG_X64
+    openrfg_probe_stalled_driver(vp);
+#endif
 }
 
 // 0x00BCDB00 (:3330)
@@ -2184,6 +2305,84 @@ bool maybe_exit_on_extended_stuck(vehicle* vp)
     return true;
 }
 
+// OpenRFG (single player only): rfg.exe backs a stuck vehicle out with the wheels straight, so it often drives back
+// into the same obstacle. Here the wheels are turned so the nose swings toward the point the driver was steering for
+// (steer_info.goal_pos): positive steering turns toward the right (rvec) going forward and the other way in reverse, as
+// vehicle_ai_steer_toward_goal. With the goal straight ahead or behind (or none), the side alternates every 3 s of
+// being stuck, starting from the handle's parity. Tanks keep the straight backing (their steering turns them in place).
+static float unstuck_steering(const vehicle* vp)
+{
+    if (Multiplayer || vehicle_is_tank(vp))
+    {
+        return 0.0f;
+    }
+    const vehicle_ai& vai = vp->vai;
+    const vector to_goal(vai.steer_info.goal_pos.x - vp->pos.x, 0.0f, vai.steer_info.goal_pos.z - vp->pos.z);
+    const float goal_dist = to_goal.mag();
+    float side = 0.0f;
+    if (goal_dist > 1.0f) // NaN fails, and an infinite one gives side 0
+    {
+        vector right(vp->orient.rvec.x, 0.0f, vp->orient.rvec.z);
+        right.normalize_safe();
+        side = (right.x * to_goal.x + right.z * to_goal.z) / goal_dist;
+    }
+    float sign;
+    if (fabsf(side) >= 0.15f)
+    {
+        sign = side < 0.0f ? -1.0f : 1.0f;
+    }
+    else
+    {
+        unsigned int parity = vp->get_handle() & 1;
+        if (vai.stuck.extended_stuck_time.valid())
+        {
+            parity ^= (unsigned int)(vai.stuck.extended_stuck_time.time_since() / 3000) & 1u;
+        }
+        sign = parity != 0 ? 1.0f : -1.0f;
+    }
+    return vai.vai_flags.m_unstick_reverse ? -sign : sign;
+}
+
+// OpenRFG (single player only): rfg.exe backs a stuck vehicle up 3 m (2 s at most) and then follows the same path
+// again, so a vehicle pushed against a wall drives back into it. Here it backs up 6 m (3 s at most), and once it has
+// backed up, ai_vehicle_travel_to_a_point_do_frame drops its path so a new one is found from where it now is.
+static const int OPENRFG_UNSTUCK_REVERSE_MS = 3000;
+static const float OPENRFG_UNSTUCK_REVERSE_DIST_SQRD = 36.0f;
+static const int OPENRFG_UNSTUCK_REPATH_SLOTS = 64;
+static const int OPENRFG_UNSTUCK_REPATH_WINDOW_MS = 6000;
+struct openrfg_unstuck_repath
+{
+    unsigned int vehicle_handle;
+    timestamp since;
+};
+static openrfg_unstuck_repath Openrfg_unstuck_repaths[OPENRFG_UNSTUCK_REPATH_SLOTS];
+
+static void openrfg_mark_unstuck_repath(const vehicle* vp)
+{
+    if (Multiplayer)
+    {
+        return;
+    }
+    openrfg_unstuck_repath& slot = Openrfg_unstuck_repaths[(vp->get_handle() * 2654435761u >> 26) % OPENRFG_UNSTUCK_REPATH_SLOTS];
+    slot.vehicle_handle = vp->get_handle();
+    slot.since.set(0);
+}
+
+bool openrfg_vehicle_ai_take_unstuck_repath(const vehicle* vp)
+{
+    if (Multiplayer)
+    {
+        return false;
+    }
+    openrfg_unstuck_repath& slot = Openrfg_unstuck_repaths[(vp->get_handle() * 2654435761u >> 26) % OPENRFG_UNSTUCK_REPATH_SLOTS];
+    if (slot.vehicle_handle != vp->get_handle())
+    {
+        return false;
+    }
+    slot.vehicle_handle = 0xFFFFFFFF;
+    return slot.since.valid() && slot.since.time_since() < OPENRFG_UNSTUCK_REPATH_WINDOW_MS;
+}
+
 // 0x00BCDEF0 (:5496): only a ground vehicle, and only when it is streamed in.
 bool vehicle_ai_process_stuck(vehicle* vp, bool allow_enter_stuck)
 {
@@ -2202,6 +2401,7 @@ bool vehicle_ai_process_stuck(vehicle* vp, bool allow_enter_stuck)
         vai.stuck.stuck_clear_time.invalidate();
         vai.stuck.stuck_pos = vp->pos;
         vai.vai_flags.m_unstick_reverse = !automobile_moving_in_reverse(vp->get_handle());
+        openrfg_mark_unstuck_repath(vp); // OpenRFG: a new path once it has backed up (single player)
         if (!vai.stuck.extended_stuck_time.valid())
         {
             vai.stuck.extended_stuck_time.set(0);
@@ -2251,21 +2451,22 @@ bool vehicle_ai_process_stuck(vehicle* vp, bool allow_enter_stuck)
     {
         vai.stuck.stuck_clear_time.set(0);
         const unsigned int since = vai.stuck.stuck_active_time.time_since();
-        if (since < 2001)
+        // OpenRFG: 6 m and 3 s in single player (rfg.exe: 3 m, 2 s).
+        if (since < (Multiplayer ? 2001u : (unsigned int)OPENRFG_UNSTUCK_REVERSE_MS + 1u))
         {
             const float dist_sq = vec_dist_squared(vai.stuck.stuck_pos, vp->pos);
             const float stopping_dist = automobile_get_speed_squared(vp->get_handle()) / (vai.active_control_info.max_braking_decel * 2.0f);
             const float stopping_dist_sq = stopping_dist * stopping_dist;
-            if ((dist_sq >= stopping_dist_sq ? dist_sq : stopping_dist_sq) < 9.0f)
+            if ((dist_sq >= stopping_dist_sq ? dist_sq : stopping_dist_sq) < (Multiplayer ? 9.0f : OPENRFG_UNSTUCK_REVERSE_DIST_SQRD))
             {
                 automobile_set_brake_pedal_input(vai.vehicle_handle, 0.0f);
                 automobile_set_forward_or_reverse_accelerator(vai.vehicle_handle, vai.vai_flags.m_unstick_reverse ? -1.0f : 1.0f);
-                automobile_set_steering(vai.vehicle_handle, 0.0f);
+                automobile_set_steering(vai.vehicle_handle, unstuck_steering(vp));
                 vai.vai_flags.u_turn_active = 0;
                 return true;
             }
         }
-        if ((int)since > 3000)
+        if ((int)since > (Multiplayer ? 3000 : OPENRFG_UNSTUCK_REVERSE_MS + 1000))
         {
             vai.stuck.stuck_active_time.invalidate();
         }

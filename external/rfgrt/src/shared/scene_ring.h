@@ -93,11 +93,25 @@ struct MaterialEntry {
     float self_illumination;   // Self_Illumination: the lit colour goes from albedo x light to albedo x 4 (0 without);
                                // with kMaterialEmitter, the light it gives off instead (GI.Emissive, GI.Glow)
     uint32_t flags;            // kMaterial*
+    // OpenRFG64: the reflections' lobe exponent for this material (Specular_Power x Reflections.GlossScale, clamped by the
+    // plugin; mirror/textures.cpp); 0 unset: Reflections.Gloss (reflect_trace.hlsl)
+    float gloss;
 };
 // OpenRFG64: a material that gives off light of its own (rfg-lightsource: lamps, screens, signs; the rfg-vfx-glow
 // shaders: the halos drawn over them): its texture times its colour times self_illumination, for the rays. Solid, it is
 // what a ray hitting it brings back; transparent (the halos), what a ray crossing it gathers (trace_common.hlsli panes).
 constexpr uint32_t kMaterialEmitter = 1u;
+// OpenRFG64: the plugin's alone (pack_material leaves it out): an emitter that is a surface of light (GI.EffectGlow: a
+// force field), never made a point light for its mesh (render/emitters.h add_mesh)
+constexpr uint32_t kMaterialArea = 2u;
+// OpenRFG64: the terrain's baked colour map (mirror/textures.h terrain_colour): its texture gives the detail only, over
+// GI.TerrainAlbedo and the radiance cache's light (trace_common.hlsli hit_surface), not a material's colour: lit as a
+// material under the full sun, the ground in mirrors came out far brighter than the game draws it
+constexpr uint32_t kMaterialTerrain = 4u;
+// OpenRFG64: an alpha-tested material (rl_material_data::mat_flags 0x02 without 0x10, as rl_renderer.cpp sets the alpha
+// test; not transparent): rays pass where its diffuse map's alpha is under 128/255 (materials.hlsli rtq_solid_at), so
+// fences and grates cast their holes' shadows
+constexpr uint32_t kMaterialAlphaTest = 8u;
 
 // A material's texture for the rays (mirror/textures.cpp): a copy of the game's, its mips from at most 256 texels down,
 // shared with the core (an NT handle duplicated into its process: the core closes it), for the core's table at `id`

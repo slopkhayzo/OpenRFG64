@@ -196,9 +196,13 @@ static bool fog_of_war_create_mask_material(rl_material** material_p, rl_materia
     _snprintf_safe(name, 0x20, which_material ? "fow_material2" : "fow_material1");
     which_material = !which_material;
     // Magic number: the data's 0x1C bytes, then two 0xC texture descriptors, then the constants.
-    // Original bug kept: the block is not cleared, so name_checksum, constant_name_checksum, the descriptors' upper
-    // bits and mat_flags (only ORed below) keep whatever the heap left there.
+    // Original bug (fixed below): the block was not cleared, so name_checksum, constant_name_checksum, the descriptors'
+    // upper bits and mat_flags (only ORed below) kept whatever the heap left there.
     rl_material_data* mat_data = (rl_material_data*)mem_manager_request_memory(num_consts * 0x10 + 0x34, name, 0);
+    if (mat_data == nullptr) {
+        return false; // Deviation (OpenRFG): no block, no material.
+    }
+    memset(mat_data, 0, num_consts * 0x10 + 0x34); // Deviation (OpenRFG): start from zero
     rl_texture_desc* textures = (rl_texture_desc*)(mat_data + 1);
     mat_data->textures.from_pointer(textures);
     mat_data->num_textures = 2;

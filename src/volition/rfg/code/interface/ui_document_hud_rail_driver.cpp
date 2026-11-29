@@ -194,8 +194,10 @@ void hud_ui_rail_driver_unload_items(bool assets_only)
         {
             return;
         }
-        // Original bug, kept: a full unload does not test Active_uirail, so a second one unloads handle -1.
-        ui_unload_document(Doc_handle_uirail, DFOT_NONE, 0.5f);
+        // Original bug (fixed below): a full unload did not test Active_uirail, so a second one unloaded handle -1.
+        if (Doc_handle_uirail != -1) { // Deviation (OpenRFG): only a loaded document
+            ui_unload_document(Doc_handle_uirail, DFOT_NONE, 0.5f);
+        }
         Doc_handle_uirail = -1;
         Data_items_created_uirail = false;
     }
@@ -270,11 +272,8 @@ void hud_ui_rail_driver_process()
             Data_items_created_uirail = true;
             hud_ui_rail_driver_create_data_items();
         }
-        // Original bug, kept: the effect starts a second time in the frame the assets arrive.
-        if (Visible)
-        {
-            xray_effect_start(XET_RAIL_DRIVER);
-        }
+        // Original bug (fixed): the effect started a second time in the frame the assets arrived.
+        // Deviation (OpenRFG): the ST_LOADED callback has started it already.
     }
     if (Assets_loaded_uirail && Visible)
     {

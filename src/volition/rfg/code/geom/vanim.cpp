@@ -111,7 +111,15 @@ static const char* const Anim_set_variant_names[12] = {"personal shield", "wound
 // anim Anims[4096] (0x0253D4C8) and int Num_anims (0x025EF8A8) are anim.cpp's (same unity file).
 static sound_trigger Sound_array[2000]; // 0x025694D0
 static state_transition State_transitions[322][10]; // 0x0256D350
-static unsigned char V_anim_data_buffer[195000]; // 0x025737F8
+// OpenRFG64: four times as large on x64. Its v_anims hold pointers, so each takes more of the 300-byte pages there, and a
+// crowd of ambient NPCs (their pose variants) used it up. vanim_reallocate then left a v_animate without its new slot,
+// and vanim_process_variant wrote through the null pose it got back.
+#ifdef OPENRFG_X64
+#define OPENRFG_V_ANIM_DATA_BYTES (195000 * 4)
+#else
+#define OPENRFG_V_ANIM_DATA_BYTES 195000
+#endif
+static unsigned char V_anim_data_buffer[OPENRFG_V_ANIM_DATA_BYTES]; // 0x025737F8
 static anim_group Anim_groups[26]; // 0x025A31B8
 static int Group_lookup_anim_set[6144]; // 0x025B5DF0
 static voice_trigger Voice_array[100]; // 0x025BBDF0
@@ -135,7 +143,7 @@ static int Num_sound_triggers; // 0x025EF900
 static int Num_voice_triggers; // 0x025EF904
 static unsigned int* Action_tag_crcs; // 0x025EF908, set while the tables are parsed
 static unsigned int* State_tag_crcs; // 0x025EF90C
-static page_mempool V_anim_data_pool(V_anim_data_buffer, 0x2F9B8, 300, "v_anim data pool", 1, 0); // 0x025EF950, pages of 300 bytes
+static page_mempool V_anim_data_pool(V_anim_data_buffer, OPENRFG_V_ANIM_DATA_BYTES, 300, "v_anim data pool", 1, 0); // 0x025EF950, pages of 300 bytes
 static v_animate vanims[296]; // 0x025F6920
 static string_pool Anim_string_pool(Anim_string_pool_data, 0x1B800, "Anim strings"); // 0x02616BE0
 
@@ -2094,6 +2102,10 @@ void vanim_process_variant(v_animate* vp, int va_index, vanim_variants play_vari
                 } else {
                     v_anim* pose = vanim_set_state_custom_blend_pose(vp, index_alias(variant.anim_handle, ANIM_ALIAS_NONE), 0.001f, 0);
                     va = &vp->anims[va_index];
+                    // OpenRFG64: no slot for the pose (the pool used up): no variant this time, as the cyclic branch above
+                    if (pose == nullptr) {
+                        return;
+                    }
                     if (variant.playstyle == VARIANT_PLAYSTYLE_FULLBODY) {
                         pose->is_variant_fullbody = 1;
                     }

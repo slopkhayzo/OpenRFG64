@@ -52,6 +52,7 @@ struct Options {
     float refl_glass_f0 = 0.2f;   // the clear glass's reflectance at normal incidence (Reflections.GlassReflectance)
     bool frosted_glass = true;    // the translucent glass diffuses the light through it (GI.FrostedGlass)
     bool window_tint = true;      // the clear glass tints the sun's light through it (GI.WindowTint): a texture at t20
+    float glass_tint = 0.0f;      // OpenRFG64: what is seen through clear glass takes its colour (GI.GlassTint; 0: none)
     bool tlas_fast_trace = true;  // the TLAS built for fast tracing (Mirror.TlasFastTrace)
     bool dred = true;             // the core's device keeps its removed-device data (Host.Dred)
     float gi_clamp = 0.0f;  // OpenRFG64 GI.Clamp (rfgrt_ipc::Block::gi_clamp)
@@ -67,6 +68,9 @@ struct Options {
     int fog_rays = 1;          // Fog.Rays
     bool fog_filter = true;    // Fog.Filter
     bool fog_walls = true;     // Fog.Walls
+    float fog_dust = 0.0f;        // OpenRFG64 Fog.IndoorDust: the indoor dust's extinction per metre (0: none)
+    float fog_dust_light = 1.0f;  // OpenRFG64 Fog.IndoorDustLight
+    bool fog_sky_haze = true;     // OpenRFG64 Fog.SkyHaze
     bool fog_glass = true;     // Fog.Glass: the fog in front of the glass, a texture the core writes, the glass shader reads at t21
     float gi_sky_drawn = 1.0f;  // the drawn sky for rays that get out (GI.SkyDrawn)
     int light_masks = 0;      // shadow masks of dynamic lights (0: none)
@@ -75,6 +79,7 @@ struct Options {
     float refl_gloss = 32.0f;
     int refl_history = 6;
     int refl_filter_radius = 1;
+    float refl_blur_distance = 30.0f;
     bool in_process = false; // 64-bit builds: the core on a thread of this process
 };
 
@@ -136,6 +141,9 @@ public:
     // What of the sun's light the clear glass lets through to each pixel's surface (GI.WindowTint; shaders/sun_tint.hlsl),
     // for the patched lit shaders' t20 (null: none)
     ID3D11ShaderResourceView* sun_tint_srv() const { return sun_tint_srv_; }
+    // OpenRFG64: what the clear glass between the camera and each pixel's surface does to its colour (GI.GlassTint;
+    // shaders/view_tint.hlsl), multiplied into the lit scene before the glass is drawn (null: none)
+    ID3D11ShaderResourceView* view_tint_srv() const { return view_tint_srv_; }
     // The volumetric fog in front of each pixel's surface (shaders/fog_apply.hlsl), blended over the lit scene; null
     // without it.
     ID3D11ShaderResourceView* fog_srv() const { return fog_srv_; }
@@ -238,6 +246,9 @@ private:
     ID3D11Texture2D* sun_tint_ = nullptr;
     ID3D11ShaderResourceView* sun_tint_srv_ = nullptr;
     void* sun_tint_nt_ = nullptr;
+    ID3D11Texture2D* view_tint_ = nullptr;
+    ID3D11ShaderResourceView* view_tint_srv_ = nullptr;
+    void* view_tint_nt_ = nullptr;
     ID3D11Texture2D* fog_ = nullptr;
     ID3D11ShaderResourceView* fog_srv_ = nullptr;
     void* fog_nt_ = nullptr;

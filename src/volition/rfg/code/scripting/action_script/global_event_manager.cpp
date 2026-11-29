@@ -281,9 +281,10 @@ void gem_post_event(event_data& data)
         notify_info* notify = list[i];
         if (Gem_notifications.get_category(notify) == type)
         {
-            // Original bug kept: the early exit on a freed-and-reused entry leaves without restoring the mark.
+            // Original bug (fixed below): the early exit on a freed-and-reused entry left without restoring the mark.
             if (notify->type == EVENT_UNDEFINED || notify->callback == nullptr)
             {
+                Common_mempool.restore_to_mark(mark); // Deviation (OpenRFG): restored
                 Gem_cs.leave();
                 return;
             }

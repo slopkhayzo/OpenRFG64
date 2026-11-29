@@ -136,10 +136,10 @@ void hk_custom_vehicle_transmission::updateCurrentGear(const float deltaTime, co
             m_desired_gear = current + 1;
             transmission_out.m_clutchDelayCountdown = m_clutch_delay_pre_shift + m_clutchDelayTime;
             transmission_out.m_delayed = true;
-            // Original bug kept: a vehicle that is not an automobile passes a null vehicle here.
-            vehicle_camera_shake_play_shift(ap);
+            // Original bug (fixed below): a vehicle that is not an automobile passed a null vehicle here.
             if (ap != NULL)
             {
+                vehicle_camera_shake_play_shift(ap); // Deviation (OpenRFG): only with a vehicle
                 ap->play_shift_foley = true;
             }
         }

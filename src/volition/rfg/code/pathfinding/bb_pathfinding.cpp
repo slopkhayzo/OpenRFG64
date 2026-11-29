@@ -956,8 +956,11 @@ static void build_raw_path(path_node** path, const nav_cell* start_nav_cell, con
             if (crossed) {
                 continue;
             }
-            // Original bug kept: a bridge node with no linked bridge node goes on to read adjacent_cells[arrival_edge],
-            // past the array when the edge is 3 or more. Nothing here guards it in rfg.exe; such data would break it.
+            // Original bug (fixed below): a bridge node with no linked bridge node went on to read
+            // adjacent_cells[arrival_edge], past the array when the edge is 3 or more.
+        }
+        if (arrival_edge < 0 || arrival_edge >= 3) {
+            return; // Deviation (OpenRFG): no such edge, the walk ends here.
         }
         cell = (&cell->adjacent_cells[0] + arrival_edge)->to_pointer();
     }
@@ -1072,7 +1075,14 @@ void simplify_nav_path_by_los(path_node** path, const pf_calc_flags& flags)
     }
     path_node* last = (*path)->prev;
     if (*path == last) {
-        // Original bug kept: with one node left the off-mesh nodes are neither put back nor freed.
+        // Original bug (fixed below): with one node left the off-mesh nodes were neither put back nor freed.
+        if (off_navmesh != nullptr) {
+            if (Multiplayer) {
+                bb_pf_free_path(&off_navmesh); // Deviation (OpenRFG): freed (the path stays as rfg.exe's)
+            } else {
+                bb_pf_path_splice(path, off_navmesh); // Deviation (OpenRFG): put back, as at the end of the function
+            }
+        }
         return;
     }
     path_node* cur = *path;
@@ -2259,7 +2269,8 @@ static int create_compound_repulsors(compound_repulsor* compound_repulsors, huma
             num++;
         }
     }
-    // Merge those near enough that a human cannot pass between them. Original bug kept: nothing checks the 8 object limit.
+    // Merge those near enough that a human cannot pass between them. Original bug (fixed below): nothing checked the 8
+    // object limit. Deviation (OpenRFG): a merge that would pass 8 objects is not made.
     for (int i = 0; i < num - 1; i++) {
         compound_repulsor& first = compound_repulsors[i];
         for (int j = i + 1; j < num; j++) {
@@ -2277,7 +2288,7 @@ static int create_compound_repulsors(compound_repulsor* compound_repulsors, huma
                     }
                 }
             }
-            if (merge) {
+            if (merge && first.num_objects + second.num_objects <= 8) {
                 for (int b = 0; b < second.num_objects; b++) {
                     first.objects[first.num_objects++] = second.objects[b];
                 }
@@ -3390,9 +3401,12 @@ static path_node* rfg_pf_find_path_between_nodes_of_same_set(human* hp, const ve
                         path_node* first = bb_pf_get_free_path_node();
                         node = bb_pf_get_free_path_node();
                         if (first == nullptr || node == nullptr) {
-                            // Original bug kept: a second node without a first one is never handed back.
+                            // Original bug (fixed below): a second node without a first one was never handed back.
                             if (first != nullptr) {
                                 bb_pf_path_append(&path, first);
+                            }
+                            if (node != nullptr) {
+                                bb_pf_path_append(&path, node); // Deviation (OpenRFG): freed with the path below
                             }
                             bb_pf_free_path(&path);
                             return nullptr;
@@ -4945,9 +4959,15 @@ static void handle_hole_in_floor(navpoint* new_node, nav_cell* closest_nav_cell,
 // Gives up on a wall hole that leads nowhere.
 static void bb_pf_destroy_hole_navpoint(navpoint* new_node)
 {
-    // Original bug kept: each removal moves the last link into the freed slot and lowers the count, so this skips half of them.
-    for (int i = 0; i < new_node->num_links; i++) {
-        remove_navpoint_link(new_node, new_node->links[i]);
+    // Original bug (fixed below): each removal moves the last link into the freed slot and lowers the count, so this skipped
+    // half of them (navpoint::free_this unlinked the rest, so nothing changed in play).
+    // Deviation (OpenRFG): always remove the first link until none are left.
+    while (new_node->num_links > 0) {
+        const int before = new_node->num_links;
+        remove_navpoint_link(new_node, new_node->links[0]);
+        if (new_node->num_links >= before) {
+            break;
+        }
     }
     World.destroy_object(new_node, false);
 }
@@ -5246,9 +5266,18 @@ static void check_nav_links_against_destruction_event(rfg_destruction_event* dev
             vec_change_to_local_coords(start, devp->pos, devp->orient);
             vector end = link->pos;
             vec_change_to_local_coords(end, devp->pos, devp->orient);
-            // Original bug kept: rfg.exe grows a copy of the box by the walkway's radius, then tests the ungrown one.
+            // Original bug (fixed below): rfg.exe grows a copy of the box by the walkway's radius, then tests the ungrown
+            // one. // Deviation (OpenRFG): single player tests the grown box.
+            vector test_min = bmin;
+            vector test_max = bmax;
+            if (!Multiplayer) {
+                const vector walkway(navp->radius, navp->radius, navp->radius);
+                bbox_grow(test_min, test_max, walkway);
+                const vector walkway_neg(-navp->radius, -navp->radius, -navp->radius);
+                bbox_grow(test_min, test_max, walkway_neg);
+            }
             vector intercept;
-            if (ix_linesegment_boundingbox(intercept, bmin, bmax, start, end)) {
+            if (ix_linesegment_boundingbox(intercept, test_min, test_max, start, end)) {
                 navp->link_disabled_by[l] |= 1 << NPDR_DESTRUCTION;
                 for (int back = 0; back < link->num_links; back++) {
                     if (link->links[back] == navp) {
@@ -5942,8 +5971,10 @@ path_node* rfg_pf_vehicle_get_path(const pf_calc_params& params, path_outcome& e
             }
         } else {
             build_out_of_chunk_path(raw, points[i].pos, points[i + 1].pos);
-            // Original bug kept: after an out of chunk segment this one goes in here and again below.
-            bb_pf_vehicle_add_segment(&total, raw);
+            // Original bug (fixed below): after an out of chunk segment this one went in here and again below.
+            if (Multiplayer) { // Deviation (OpenRFG): single player adds it once, below
+                bb_pf_vehicle_add_segment(&total, raw);
+            }
         }
         raw.path->prev->flags.do_not_remove = true;
         if (!raw.out_of_chunk) {

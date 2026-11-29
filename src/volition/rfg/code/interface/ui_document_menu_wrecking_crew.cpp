@@ -227,12 +227,12 @@ static int int_wrap(int* val, int min, int max)
     return 0;
 }
 
-// The map's menu image is released when it is loaded or loading. Original bug kept: for the old map (old_map_index)
-// the loading test reads the current map's image (map_index) instead.
-static bool wcmm_map_image_loaded_or_loading(int map_index, int loading_map_index)
+// The map's menu image is released when it is loaded or loading. Original bug (fixed below): for the old map
+// (old_map_index) the loading test read the current map's image (map_index) instead.
+static bool wcmm_map_image_loaded_or_loading(int map_index, int)
 {
     return ui_get_image_status(wrecking_crew_get_map_image_name(map_index)) == ST_LOADED ||
-           ui_get_image_status(wrecking_crew_get_map_image_name(loading_map_index)) == ST_LOADING;
+           ui_get_image_status(wrecking_crew_get_map_image_name(map_index)) == ST_LOADING; // Deviation (OpenRFG): the same map
 }
 
 // 0x0089C920
@@ -889,8 +889,8 @@ static void wcmm_process_loaded()
         return;
     }
 
-    // Up/down: the selection wraps; a disabled row is stepped over (Original bug kept: stepping up from the weapon row
-    // in a challenge, reachable only with the mouse, leaves a negative selection).
+    // Up/down: the selection wraps; a disabled row is stepped over (Original bug, fixed below: stepping up from the
+    // weapon row in a challenge, reachable only with the mouse, left a negative selection).
     const int old_selection = Wrecking_crew_menu_selection;
     const int num = Menu_wrecking_crew_info.group_item_handles.size();
     int direction = 0;
@@ -943,7 +943,7 @@ static void wcmm_process_loaded()
         }
         if (skip != 0)
         {
-            Wrecking_crew_menu_selection = (skip * direction + Wrecking_crew_menu_selection) % num;
+            Wrecking_crew_menu_selection = ((skip * direction + Wrecking_crew_menu_selection) % num + num) % num; // Deviation (OpenRFG): never negative
         }
         if (Wrecking_crew_menu_selection > old_selection)
         {
@@ -1026,12 +1026,12 @@ static void wcmm_process_loaded()
             }
             break;
         }
-        // The challenge: random weapon and backpack, on the first map from here that has one. Original bug kept: with
-        // no challenge map at all this loops forever.
+        // The challenge: random weapon and backpack, on the first map from here that has one. Original bug (fixed below):
+        // with no challenge map at all this looped forever.
         Wrecking_crew_options.weapon_index = -1;
         Wrecking_crew_options.backpack_index = -1;
         Wrecking_crew_options.current_challenge_id = wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index);
-        while (Wrecking_crew_options.current_challenge_id == -1)
+        for (int tries = 0; Wrecking_crew_options.current_challenge_id == -1 && tries < wrecking_crew_get_num_maps(); tries++) // Deviation (OpenRFG): each map once
         {
             Wrecking_crew_options.map_index = (Wrecking_crew_options.map_index + 1) % wrecking_crew_get_num_maps();
             Wrecking_crew_options.current_challenge_id = wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index);
@@ -1082,15 +1082,19 @@ static void wcmm_process_loaded()
             }
             Wrecking_crew_options.old_map_index = Wrecking_crew_options.map_index;
         }
-        // Locked maps (and, in a challenge, maps without one) are stepped over. Original bug kept: with no left/right a
-        // locked current map loops forever.
+        // Locked maps (and, in a challenge, maps without one) are stepped over. Original bug (fixed below): with no
+        // left/right a locked current map looped forever.
+        // Deviation (OpenRFG): without a direction it steps right, and gives up after visiting every map.
+        const bool step_right = right || !left;
+        int map_tries = 0;
         do
         {
             do
             {
-                int_process(&Wrecking_crew_options.map_index, 0, num_maps - 1, left, right);
-            } while (wrecking_crew_is_map_locked(Wrecking_crew_options.map_index));
-        } while (Wrecking_crew_options.current_challenge_id != -1 && wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index) == -1);
+                int_process(&Wrecking_crew_options.map_index, 0, num_maps - 1, left, step_right);
+                map_tries++;
+            } while (wrecking_crew_is_map_locked(Wrecking_crew_options.map_index) && map_tries <= num_maps * 2);
+        } while (Wrecking_crew_options.current_challenge_id != -1 && wrecking_crew_get_map_challenge_id(Wrecking_crew_options.map_index) == -1 && map_tries <= num_maps * 2);
         if (status == ST_UNLOADED || left || right)
         {
             ui_request_image(wrecking_crew_get_map_image_name(Wrecking_crew_options.map_index));
@@ -1103,23 +1107,25 @@ static void wcmm_process_loaded()
     }
     case WCMM_ROW_WEAPON:
     {
-        // -1 is random. Original bug kept: with no left/right an unavailable weapon loops forever.
+        // -1 is random. Original bug (fixed below): with no left/right an unavailable weapon looped forever.
         const int num_weapons = wrecking_crew_get_num_weapons();
         int_process(&Wrecking_crew_options.weapon_index, -1, num_weapons - 1, left, right);
-        while (Wrecking_crew_options.weapon_index != -1 && !wrecking_crew_is_weapon_available_for_mode(Wrecking_crew_options.weapon_index, Wrecking_crew_options.mode))
+        // Deviation (OpenRFG): the skip steps right without a direction, and stops after one lap.
+        for (int tries = 0; tries <= num_weapons && Wrecking_crew_options.weapon_index != -1 && !wrecking_crew_is_weapon_available_for_mode(Wrecking_crew_options.weapon_index, Wrecking_crew_options.mode); tries++)
         {
-            int_process(&Wrecking_crew_options.weapon_index, -1, num_weapons - 1, left, right);
+            int_process(&Wrecking_crew_options.weapon_index, -1, num_weapons - 1, left, right || !left);
         }
         break;
     }
     case WCMM_ROW_BACKPACK:
     {
-        // -1 is random. Original bug kept: with no left/right an unavailable backpack loops forever.
+        // -1 is random. Original bug (fixed below): with no left/right an unavailable backpack looped forever.
         const int num_backpacks = wrecking_crew_get_num_backpacks();
         int_process(&Wrecking_crew_options.backpack_index, -1, num_backpacks - 1, left, right);
-        while (Wrecking_crew_options.backpack_index != -1 && !wrecking_crew_is_backpack_available_for_mode(Wrecking_crew_options.backpack_index, Wrecking_crew_options.mode))
+        // Deviation (OpenRFG): the skip steps right without a direction, and stops after one lap.
+        for (int tries = 0; tries <= num_backpacks && Wrecking_crew_options.backpack_index != -1 && !wrecking_crew_is_backpack_available_for_mode(Wrecking_crew_options.backpack_index, Wrecking_crew_options.mode); tries++)
         {
-            int_process(&Wrecking_crew_options.backpack_index, -1, num_backpacks - 1, left, right);
+            int_process(&Wrecking_crew_options.backpack_index, -1, num_backpacks - 1, left, right || !left);
         }
         break;
     }
@@ -1215,10 +1221,10 @@ static void ui_document_menu_wrecking_crew_enter(game_state prev_state)
     main_menu_show_menu(false);
     game_options_load_from_cache();
     const int num_characters = Wrecking_crew_characters.size();
-    // Original bug kept: the index equal to the character count passes as valid.
+    // Original bug (fixed below): the index equal to the character count passed as valid.
     for (int i = 0; i < 4; i++)
     {
-        if (Wc_player_infos[i].character_index < 0 || Wc_player_infos[i].character_index > num_characters)
+        if (Wc_player_infos[i].character_index < 0 || Wc_player_infos[i].character_index >= num_characters) // Deviation (OpenRFG): ">="
         {
             Wc_player_infos[i].character_index = 0;
         }

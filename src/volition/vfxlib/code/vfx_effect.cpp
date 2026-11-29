@@ -174,7 +174,7 @@ vfx_effect::~vfx_effect()
 {
 }
 
-// 0x00CBA670 (:69): placement-constructs an effect from the manager's free list. Original bug kept on x86: with the free
+// 0x00CBA670 (:69): placement-constructs an effect from the manager's free list. Original bug (fixed on x64; kept in the x86 reference build): with the free
 // list empty (512 effects) the null effect is dereferenced.
 vfx_effect* vfx_effect::create(vfx_effect_template* template_p)
 {
@@ -401,9 +401,9 @@ void vfx_effect::init()
                 mesh_filter_p->m_parent_renderable_instance_p = vfx_effect_get_mesh_instance(m_renderable_mesh_insts, parent_index);
             }
             mesh_filter_p->m_renderable_instance_p = mesh_instance_p;
-            // Original bug kept: the effect index (the mesh whose shape update_render registers) is the index in the
-            // affected-mesh list, not the mesh index affected_meshes[i].
-            mesh_filter_p->m_effect_index = i;
+            // Original bug (fixed below): the effect index (the mesh whose shape update_render registers) was the index
+            // in the affected-mesh list, not the mesh index affected_meshes[i].
+            mesh_filter_p->m_effect_index = affected_meshes[i]; // Deviation (OpenRFG): the mesh index
             mesh_filter_p->m_position_keys_p = filter_r.position_keys.to_pointer();
             mesh_filter_p->m_num_position_keys = filter_r.num_position_keys;
             mesh_filter_p->m_rotation_keys_p = filter_r.rotation_keys.to_pointer();

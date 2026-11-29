@@ -274,8 +274,9 @@ static bool check_lob_raycast(ai_thrown_weapon_info& info)
     }
     const float apex_height = vy * vy * 0.5f / 9.8f;
     const float apex_time = vy / 9.8f;
-    // Original bug kept: the unit direction is scaled by the time to the apex, not the horizontal distance to it.
-    const vector apex = info.throw_start_pos + dir * apex_time + UP_VECTOR * apex_height;
+    // Original bug (fixed below): the unit direction was scaled by the time to the apex, not the horizontal distance to it.
+    // Deviation (OpenRFG): the apex is vxz * apex_time out along the flattened direction, where the arc really peaks.
+    const vector apex = info.throw_start_pos + dir * (vxz * apex_time) + UP_VECTOR * apex_height;
     raycast_input input;
     init_throw_raycast(input, info);
     input.start = info.throw_start_pos;

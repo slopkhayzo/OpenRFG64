@@ -578,6 +578,15 @@ void game_time_of_day_level_shutdown()
 // the zenith again.
 void game_time_of_day_get_skybox_tod_colors(rl_color_float* colors)
 {
+#ifdef OPENRFG_X64
+    // OpenRFG: the path tracer asks for these each frame, also at the main menu before any district's time of day is
+    // loaded (no blend, null sources). Then all ten are black, which it takes as no sky.
+    if (!Current_blend.blend_valid)
+    {
+        memset(colors, 0, sizeof(rl_color_float) * 10);
+        return;
+    }
+#endif
     for (int i = 0; i < 4; i++)
     {
         hdr_color_from_vector4(colors[i], tod_blend(&tod_district_parameters::west_hemisphere, i));

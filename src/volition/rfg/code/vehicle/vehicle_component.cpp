@@ -356,9 +356,11 @@ void vehicle_component::free_rigid_body_and_constraints(vehicle* vp)
             if (cp->host_alt_hk_body_index != -1) {
                 // to a key of the shared chassis shape
                 const int alt = cp->host_alt_hk_body_index;
-                // Original bug kept: an out of range index reads the component before the first.
+                // Original bug (fixed below): an out of range index read the component before the first.
                 const int host = (alt == 0 || (vp->rdd.is_loaded() && data->m_num_components <= (unsigned int)(alt - 1))) ? -1 : alt - 1;
-                cp->host_attach_index += data->m_components[host].get_first_shape_key(vp);
+                if (host >= 0) { // Deviation (OpenRFG): no shape key offset without a host
+                    cp->host_attach_index += data->m_components[host].get_first_shape_key(vp);
+                }
                 cp->host_alt_hk_body_index = -1;
             }
             if ((int)get_first_shape_key(vp) <= cp->host_attach_index && cp->host_attach_index <= (int)get_last_shape_key(vp)) {
@@ -504,8 +506,8 @@ bool vehicle_component::process_damage_zero_hit_points(vehicle* vp, damaged_by_t
     bool collided = false;
     if (from_type == DBT_CAR || from_type == DBT_LEVEL_OBJECT || from_type == DBT_WORLD) {
         collided = true;
-        // Original bug kept: not checked for null. Under 10 m/s it holds on with a hit point.
-        if (damage_velocity->x * damage_velocity->x + damage_velocity->y * damage_velocity->y + damage_velocity->z * damage_velocity->z < 100.0f) {
+        // Original bug (fixed below): not checked for null. Under 10 m/s it holds on with a hit point.
+        if (damage_velocity != NULL && damage_velocity->x * damage_velocity->x + damage_velocity->y * damage_velocity->y + damage_velocity->z * damage_velocity->z < 100.0f) {
             m_hit_points = 1;
             return false;
         }
@@ -638,9 +640,9 @@ void vehicle_component::update_animatable_door(float time_step, vehicle* vp)
         door.m_state = ADI_CLOSED;
         GAME_TRACE("vehicle", "door closed: vehicle=%s component=%d", vp->info->name, (int)(this - vp->rdd.get_data()->m_components));
         // the close sound of the first interaction transition that uses this door
-        const vehicle_interaction_info* vi_info = vp->info->vi_info; // Original bug kept: not checked for null
+        const vehicle_interaction_info* vi_info = vp->info->vi_info; // Original bug (fixed below): not checked for null
         vehicle::resource_dependent_data* data = vp->rdd.get_data();
-        for (int i = 0; i < vi_info->num_waypoint_transitions; i++) {
+        for (int i = 0; vi_info != NULL && i < vi_info->num_waypoint_transitions; i++) {
             if (&data->m_components[vi_info->transitions[i].component_obstacle_index] == this) {
                 audiolib_cue_play_3d(vi_info->transitions[i].component_close_foley, &m_ws_position, NULL, NULL, NULL);
                 break;
@@ -1617,8 +1619,8 @@ static void vehicle_detach_tread(vehicle* vp, vehicle_component* component, dama
             }
             info.m_renderable_instance_p = NULL;
             info.m_shape = NULL;
-            // Original bug kept: a failed create_object is dereferenced here.
-            if (from_type != DBT_MELEE && debris->havok_handle != 0xFFFFFFFF) {
+            // Original bug (fixed below): a failed create_object was dereferenced here.
+            if (from_type != DBT_MELEE && debris != NULL && debris->havok_handle != 0xFFFFFFFF) {
                 vector kick_point;
                 const vector direction = vehicle_detach_kick_direction(vp, debris, kick_point);
                 havok_body_apply_point_velocity(debris->havok_handle, direction, kick_point);
@@ -1979,17 +1981,19 @@ unsigned int vehicle_get_axle_id(const vehicle_component_data* component)
 // 0x00B7BF00 (:3814)
 unsigned int vehicle_get_component_hit_points(unsigned int v_handle, unsigned int component)
 {
-    vehicle* vp = vehicle_from_handle(v_handle); // Original bug kept: not checked for null
-    return vp->rdd.is_loaded() ? vp->rdd.get_data()->m_components[component].m_hit_points : 0;
+    vehicle* vp = vehicle_from_handle(v_handle); // Original bug (fixed below): not checked for null
+    return vp != NULL && vp->rdd.is_loaded() && component < vp->rdd.get_data()->m_num_components ? vp->rdd.get_data()->m_components[component].m_hit_points : 0;
 }
 
 // 0x00B7BF40 (:3834)
 void vehicle_set_component_hit_points(unsigned int v_handle, unsigned int component, unsigned int hit_points)
 {
-    vehicle* vp = vehicle_from_handle(v_handle); // Original bug kept: not checked for null
-    if (vp->rdd.is_loaded()) {
-        // Original bug kept: the upper bound is a lower bound, as in vehicle_component::apply_damage.
-        vp->rdd.get_data()->m_components[component].m_hit_points = (unsigned short)(hit_points < 0xFFFF ? 0xFFFF : hit_points);
+    vehicle* vp = vehicle_from_handle(v_handle); // Original bug (fixed below): not checked for null
+    if (vp != NULL && vp->rdd.is_loaded() && component < vp->rdd.get_data()->m_num_components) {
+        // Original bug (fixed below): the upper bound was a lower bound, as in vehicle_component::apply_damage, so any value
+        // under 0xFFFF set full hit points.
+        // Deviation (OpenRFG): clamp to 0xFFFF from above, so a script's value is set as given.
+        vp->rdd.get_data()->m_components[component].m_hit_points = (unsigned short)(hit_points > 0xFFFF ? 0xFFFF : hit_points);
     }
 }
 

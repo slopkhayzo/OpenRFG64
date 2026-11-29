@@ -54,6 +54,10 @@ ai_results ai_vehicle_enter(npc* np, vehicle* vp, ai_vehicle_seat_types seat_typ
 bool ai_vehicle_should_stop_to_let_passenger_out(const vehicle* vp); // 0x006458A0 (:1594)
 bool ai_vehicle_should_get_out_of_moving_vehicle(const npc* np, const vehicle* vp); // 0x005F4200 (:1639)
 void ai_vehicle_override_speed(vehicle* vp, float speed); // 0x005F4260 (:1670)
+// OpenRFG: single player speed caps for panicking drivers (m/s), see openrfg_ai_vehicle_cap_panic_speed.
+static const float OPENRFG_PANIC_SPEED_ROAD = 18.0f;
+static const float OPENRFG_PANIC_SPEED_OFFROAD = 12.0f;
+void openrfg_ai_vehicle_cap_panic_speed(vehicle* vp, float cap);
 void ai_vehicle_stop(vehicle* vp); // 0x005F42A0 (:1691)
 bool ai_vehicle_should_update_travel_to_point(vehicle* vp); // 0x005F4300 (:1722)
 ai_results ai_vehicle_travel_to_a_point_do_frame(npc* np, vehicle* vp, const vector& dest_point, const uint64_t dest_navcell_hint_handle, bool use_roads, float dist, bool dont_stop, bool use_light, bool use_disabled, bool use_smoothing); // 0x0068B1F0 (:2045)

@@ -382,19 +382,21 @@ void marauder_ambush_region::trigger_ambush()
     {
         return;
     }
-    // Original bug kept: index below goes up to num_spawns - 1, so a region with more than 15 squad spawn nodes writes past these 15 flags.
+    // Original bug (fixed below): index below went up to num_spawns - 1, so a region with more than 15 squad spawn nodes wrote past these 15 flags.
     bool picked[MAX_AMBUSH_SPAWN_FLAGS];
     for (int i = 0; i < MAX_AMBUSH_SPAWN_FLAGS; i++)
     {
         picked[i] = false;
     }
-    const int low = num_spawns < min_squad_spawns ? num_spawns : min_squad_spawns;
-    const int high = num_spawns < max_squad_spawns ? num_spawns : max_squad_spawns;
+    // Deviation (OpenRFG): only the first 15 spawn nodes can be picked.
+    const int usable_spawns = num_spawns < MAX_AMBUSH_SPAWN_FLAGS ? num_spawns : MAX_AMBUSH_SPAWN_FLAGS;
+    const int low = usable_spawns < min_squad_spawns ? usable_spawns : min_squad_spawns;
+    const int high = usable_spawns < max_squad_spawns ? usable_spawns : max_squad_spawns;
     const int wanted = int_rand_range(low, high);
     int chosen = 0;
     while (chosen < wanted)
     {
-        const int index = int_rand_range(0, num_spawns - 1);
+        const int index = int_rand_range(0, usable_spawns - 1);
         if (!picked[index])
         {
             if (0 < srm_get_availible_slots(SPAWN_SLOT_VEHICLE_MULTI_PURPOSE, RESOURCE_SLOT_USER_ID_SQUAD) || 0 < srm_get_used_slots(SPAWN_SLOT_VEHICLE_MULTI_PURPOSE, RESOURCE_SLOT_USER_ID_SQUAD))

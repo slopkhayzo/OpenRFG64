@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 34;
+constexpr uint32_t kVersion = 41;  // 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -90,6 +90,9 @@ struct Block {
                                 // front of each pixel (fog_apply.hlsl: rgb what it scatters toward the camera, a what of the
                                 // glass's light gets through; 0 where no glass), the core writes with the fog, the patched
                                 // glass shader reads at t21 (0: none)
+    // OpenRFG64: Texture2D R8G8B8A8_UNORM: what the clear glass between the camera and each pixel's surface does to its
+    // colour (view_tint.hlsl: rgb, 1 without glass; a 1), the core writes, the plugin multiplies the lit scene by (0: none)
+    uint64_t view_tint_handle;
     // Texture2D R8G8_UNORM each: the shadow masks of the dynamic lights a frame scene lists (frame_scene.h Light::mask),
     // G the light's visibility, R 1; the plugin binds each at t15 for its light's pass (0: no such mask).
     uint64_t light_mask_handles[kMaxLightMasks];
@@ -133,7 +136,11 @@ struct Block {
     // GI.ScreenLight: the light of the particles that give it (the screens' particles: frame_scene.h ScreenQuad) in the GI, times
     // what the game draws them with (1 as drawn, 0 none: they light nothing)
     float gi_screen_light;
-    float pad_screen_light;  // (8 bytes: the fields after keep their places' alignment)
+    // OpenRFG64: 1 while the game is paused (game_is_paused: its menu, a quick pause), written by the plugin before each
+    // frame's fence A: the core then runs none of its passes for the frame and leaves its outputs as they were (the
+    // camera and the world stand still). Was the padding that kept the fields after in place. 2: F11's vanilla view, idled
+    // the same way; the camera moves meanwhile, so the core starts its histories anew when it ends.
+    volatile int32_t game_paused;
     // Reflections (Reflections.*): on, the rays' length (m), the lobe's exponent, the most frames averaged, the filter.
     int32_t refl_enabled;
     float refl_length;
@@ -152,6 +159,14 @@ struct Block {
     int32_t fog_rays;     // Fog.Rays: rays from each froxel a frame (1 to 4)
     int32_t fog_filter;   // Fog.Filter: 1 the froxels' light smoothed across the screen before it is summed
     int32_t fog_walls;    // Fog.Walls: 1 the froxels' points behind the scene's surfaces left out of their light
+    // OpenRFG64: Fog.IndoorDust: the dust's extinction (per metre, natural log) where the sky is hidden (indoors, under
+    // roofs; 0: none), and Fog.IndoorDustLight: how bright it shines in the light reaching it (1)
+    float fog_dust;
+    float fog_dust_light;
+    // OpenRFG64 Fog.SkyHaze: 1 the sky and the landmark layer fogged as the terrain at the far plane (fog_apply.hlsl,
+    // sky_resolve.hlsl); a pair with the spare int that follows, keeping the layout's 8-byte steps
+    int32_t fog_sky_haze;
+    int32_t fog_spare;
     int32_t host_fog;  // the core: 1 when it writes the fog texture of the frame resources it queues with (host_generation)
     // The clear glass's reflections (Reflections.Glass): on, its reflectance at normal incidence (Reflections.GlassReflectance)
     int32_t refl_glass;
@@ -165,10 +180,14 @@ struct Block {
     // shader, no material map), where neither the game's colour nor the radiance cache has it
     float terrain_albedo[3];
     int32_t window_tint;  // GI.WindowTint: the clear glass tints the sun's light through it (sun_tint.hlsl)
+    // OpenRFG64 GI.GlassTint: how much what is seen through clear glass takes the panes' colour (view_tint.hlsl; 0: none)
+    float glass_tint;
     // OpenRFG64 GI.Clamp: the most luminance a single GI or reflection ray brings back (0: no limit); the rare ray that
     // meets a small bright emitter otherwise flickers as a firefly through the denoiser
     float gi_clamp;
-    float gi_clamp_pad;
+    // OpenRFG64 Reflections.BlurDistance: how far (m) what a reflection shows is when it is blurred the most
+    // (refl_filter.hlsl; 0: no blur with distance). Was the padding that kept the fields after in place.
+    float refl_blur_distance;
     // Host.Dred (OpenRFG64-memtest): the core's device keeps Direct3D 12's removed-device data (the command lists'
     // progress, the page fault's address), logged if the device is lost
     int32_t dred;

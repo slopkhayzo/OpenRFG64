@@ -905,8 +905,8 @@ static void hud_ui_missions_get_activity_area_defense_info(float& float_value, c
     const activity_modes mode = (activity_modes)Activity_set.m_activity_state;
     const activity_interface_states state = activity_get_interface_mode(mode);
     const char* title = activity_title(mode);
-    // Original bug, kept: the fallback title is riding shotgun's.
-    keen::formatString(mission_title, mission_title_size, title != nullptr ? title : "MISS_RIDIN_SHOTGUN");
+    // Original bug (fixed below): the fallback title was riding shotgun's.
+    keen::formatString(mission_title, mission_title_size, title != nullptr ? title : cBlankString_uimis); // Deviation (OpenRFG): blank
     const char* subtitle = state == ACTIVITY_INTERFACE_STATE_RUNNING ? activity_subtitle(mode) : cBlankString_uimis;
     keen::formatString(mission_caption, mission_caption_size, subtitle != nullptr ? subtitle : cBlankString_uimis);
     int num_killed;

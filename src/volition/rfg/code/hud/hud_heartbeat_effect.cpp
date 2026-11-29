@@ -155,8 +155,8 @@ void heartbeat_load_data()
         xml_table_close(root);
         return;
     }
-    // Original bug kept: no check against the 10 entries of Heartbeat_table.
-    for (xml_element* item = xml_find(grid, HEARTBEAT_ITEM_TAG); item != nullptr; item = xml_find_next(grid, item, HEARTBEAT_ITEM_TAG))
+    // Original bug (fixed below): no check against the 10 entries of Heartbeat_table.
+    for (xml_element* item = xml_find(grid, HEARTBEAT_ITEM_TAG); item != nullptr && Heartbeat_num_items < 10; item = xml_find_next(grid, item, HEARTBEAT_ITEM_TAG)) // Deviation (OpenRFG): bounded
     {
         heartbeat_table_entry& entry = Heartbeat_table[Heartbeat_num_items];
         xml_table_get_req_float(entry.health, item, HEARTBEAT_HEALTH_TAG);

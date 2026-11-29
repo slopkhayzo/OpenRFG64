@@ -516,9 +516,8 @@ audiolib_result audiolib_hw_unload_sound_bank(audiolib_soundbank_data* pBank)
             m_pAudioBankAllocator->free(hw.streamingWaveData->pData);
         }
         m_pAudioAllocator->free(hw.streamingWaveData);
-        // Original bug kept: written after the free (offset 0x20 of the freed block, in the same TLSF heap as rfg.exe).
-        hw.streamingWaveData->pData = nullptr;
-        hw.streamingWaveData = nullptr;
+        // Original bug (fixed below): pData was written after the free (offset 0x20 of the freed block).
+        hw.streamingWaveData = nullptr; // Deviation (OpenRFG): no write into the freed block
     }
     if (hw.preopened != nullptr)
     {

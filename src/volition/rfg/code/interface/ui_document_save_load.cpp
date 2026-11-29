@@ -232,9 +232,10 @@ static int game_save_list_compare(const void* arg1, const void* arg2)
 
 // 0x0089DAF0 (:289): sorts the infos and their slots together: a quicksort around the middle element's address down to
 // 16 rows (magic number), then an insertion sort.
-// Original bug kept (original_bugs.md): the scan down from the high end moves the slot pointer up (0x0089DBB0), so above
-// 16 rows the slots no longer follow their infos and the pointer can leave the 257 entries of
+// Original bug (fixed below, original_bugs.md): the scan down from the high end moved the slot pointer up (0x0089DBB0), so
+// above 16 rows the slots no longer followed their infos and the pointer could leave the 257 entries of
 // Imported_save_file_info_slots (see its definition).
+// Deviation (OpenRFG): the slot pointer moves down with its info, and the pivot is a copy, so swaps cannot move it.
 void qsort_imported_save_data(game_save_info* infos, unsigned int* slots, unsigned int count)
 {
     while (count > 16)
@@ -242,7 +243,8 @@ void qsort_imported_save_data(game_save_info* infos, unsigned int* slots, unsign
         game_save_info* const first = infos;
         unsigned int* const first_slot = slots;
         const unsigned int total = count;
-        const game_save_info* const pivot = infos + (count >> 1);
+        const game_save_info pivot_value = infos[count >> 1];
+        const game_save_info* const pivot = &pivot_value;
         game_save_info* high = infos + (count - 1);
         unsigned int* high_slot = slots + (count - 1);
         while (infos <= high)
@@ -254,7 +256,7 @@ void qsort_imported_save_data(game_save_info* infos, unsigned int* slots, unsign
             }
             while (game_save_list_compare(high, pivot) > 0)
             {
-                high_slot++;
+                high_slot--;
                 high--;
             }
             if (infos > high)

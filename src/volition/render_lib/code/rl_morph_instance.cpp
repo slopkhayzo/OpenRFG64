@@ -158,7 +158,8 @@ bool rl_morph_instance::is_valid_for_rendering()
 // bound as vertex stream 1 of the skinned mesh.
 
 // The active morphs of every dynamic morph instance.
-object_pool<rl_active_morph, 256, 1> Active_morph_pool(nullptr, nullptr, 0); // 0x01CCE9B0
+// OpenRFG64: 1024 (original 256, shared by every character on screen: a crowd of spawned NPCs used them all up).
+object_pool<rl_active_morph, 1024, 1> Active_morph_pool(nullptr, nullptr, 0); // 0x01CCE9B0
 static unsigned int Rl_dyn_morph_largest_allocation; // 0x01B7BCE4, never read
 
 // 0x00512CF0 (:57)
@@ -245,8 +246,8 @@ void rl_dynamic_morph_instance::clear_active_morphs()
 }
 
 // 0x00529410 (:412)
-// False when the container maps vertices beyond this instance's vertex count. Original: the pool's alloc is not
-// checked (256 active morphs across all instances).
+// False when the container maps vertices beyond this instance's vertex count, or (OpenRFG64) when the shared pool is
+// out of morphs: the original did not check its alloc and wrote through null once a crowd used the pool up.
 bool rl_dynamic_morph_instance::add_active_morph(rl_morph_container* container_p, int target, float weight)
 {
     if ((int)m_num_morph_verts <= container_p->get_max_vertex_index())
@@ -255,6 +256,10 @@ bool rl_dynamic_morph_instance::add_active_morph(rl_morph_container* container_p
     }
     unsigned char* target_data = container_p->get_morph_target(target); // inlined
     rl_active_morph* morph = m_dynamic_morph_bucket.alloc(0);
+    if (morph == nullptr)
+    {
+        return false;
+    }
     morph->m_morph_target_data_p = target_data;
     morph->blend_percent = weight;
     return true;

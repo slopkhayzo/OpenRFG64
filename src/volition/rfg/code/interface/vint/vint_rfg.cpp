@@ -239,8 +239,8 @@ const wchar_t* get_localized_data(const char* _format, const vint_variant* _data
         copy_to_wide(Vint_localization_buffer, vint_variant_raw<const char*>(_data), size);
         break;
     case VINT_PROP_TYPE_BOOL:
-        // Original bug kept: the format is always L"true" (0x013028EC), whatever the value.
-        swprintf(Vint_localization_buffer, size, L"true");
+        // Original bug (fixed below): the format was always L"true" (0x013028EC), whatever the value.
+        swprintf(Vint_localization_buffer, size, (bool)*_data ? L"true" : L"false"); // Deviation (OpenRFG): the value's own word
         break;
     case VINT_PROP_TYPE_COLOR:
     {

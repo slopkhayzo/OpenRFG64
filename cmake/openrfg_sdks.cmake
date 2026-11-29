@@ -4,6 +4,7 @@
 #   ../streamline-sdk-v<version>/           the Streamline SDK (include/, bin/x64/)
 #   ../physx-5.12/physx-build/release-gpu/install/   PhysX built by external/rfgphys/tools/build_physx.cmd
 # A copy inside the tree (external/rfgrt/third_party/dlss, .../streamline, the mod's fetch scripts) is used first.
+# DLSS or Streamline found in neither place is downloaded into the tree (OPENRFG_FETCH_SDKS, below).
 # Each cache variable below overrides the search; empty means search. The results are the *_RESOLVED variables
 # (empty when not found), read by src/backends and external/rfgrt.
 
@@ -42,12 +43,39 @@ function(_openrfg_find_sdk out explicit marker)
     set(${out} "${result}" PARENT_SCOPE)
 endfunction()
 
-_openrfg_find_sdk(OPENRFG_DLSS_SDK_RESOLVED "${OPENRFG_DLSS_SDK_DIR}" include/nvsdk_ngx.h
-    "${CMAKE_SOURCE_DIR}/external/rfgrt/third_party/dlss"
-    "${_openrfg_sdk_parent}/DLSS-*")
-_openrfg_find_sdk(OPENRFG_STREAMLINE_SDK_RESOLVED "${OPENRFG_STREAMLINE_SDK_DIR}" include/sl.h
-    "${CMAKE_SOURCE_DIR}/external/rfgrt/third_party/streamline"
-    "${_openrfg_sdk_parent}/streamline-sdk-*")
+macro(_openrfg_find_nvidia_sdks)
+    _openrfg_find_sdk(OPENRFG_DLSS_SDK_RESOLVED "${OPENRFG_DLSS_SDK_DIR}" include/nvsdk_ngx.h
+        "${CMAKE_SOURCE_DIR}/external/rfgrt/third_party/dlss"
+        "${_openrfg_sdk_parent}/DLSS-*")
+    _openrfg_find_sdk(OPENRFG_STREAMLINE_SDK_RESOLVED "${OPENRFG_STREAMLINE_SDK_DIR}" include/sl.h
+        "${CMAKE_SOURCE_DIR}/external/rfgrt/third_party/streamline"
+        "${_openrfg_sdk_parent}/streamline-sdk-*")
+endmacro()
+_openrfg_find_nvidia_sdks()
+
+# Neither in the tree nor next to OpenRFG-main: the path tracer's scripts fetch the missing ones into
+# external/rfgrt/third_party (pinned releases, their hashes and NVIDIA's signatures checked), then search again.
+# OPENRFG_FETCH_SDKS=OFF, or a fetch that fails (offline), builds without them.
+option(OPENRFG_FETCH_SDKS "Download NVIDIA's DLSS SDK and Streamline into external/rfgrt/third_party when they are not found" ON)
+if(OPENRFG_X64 AND OPENRFG_FETCH_SDKS)
+    set(_openrfg_fetched FALSE)
+    foreach(_sdk dlss streamline)
+        string(TOUPPER "${_sdk}" _SDK)
+        set(_fetch "${CMAKE_SOURCE_DIR}/external/rfgrt/tools/fetch_${_sdk}.ps1")
+        if(NOT OPENRFG_${_SDK}_SDK_RESOLVED AND NOT OPENRFG_${_SDK}_SDK_DIR AND EXISTS "${_fetch}")
+            message(STATUS "OpenRFG: fetching NVIDIA's ${_sdk} SDK into external/rfgrt/third_party/${_sdk}")
+            execute_process(COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${_fetch}" RESULT_VARIABLE _rc)
+            if(_rc EQUAL 0)
+                set(_openrfg_fetched TRUE)
+            else()
+                message(WARNING "OpenRFG: fetch_${_sdk}.ps1 failed (${_rc}): building without the ${_sdk} SDK")
+            endif()
+        endif()
+    endforeach()
+    if(_openrfg_fetched)
+        _openrfg_find_nvidia_sdks()
+    endif()
+endif()
 _openrfg_find_sdk(OPENRFG_PHYSX_INSTALL_RESOLVED "${OPENRFG_PHYSX_INSTALL}" lib/PhysX_static_64.lib
     "${CMAKE_SOURCE_DIR}/external/rfgphys/third_party/physx-build/release-gpu/install"
     "${_openrfg_sdk_parent}/physx-*/physx-build/release-gpu/install")

@@ -1140,6 +1140,7 @@ ai_results ambient_veh_flee_action::do_action(npc* np) const
         vp->vai.stuck.stuck_threshold_time.invalidate();
         vp->vai.ambient_wait_timer.invalidate();
     }
+    openrfg_ai_vehicle_cap_panic_speed(vp, OPENRFG_PANIC_SPEED_ROAD); // Deviation (OpenRFG): single player cap
     // Pushes before 0x006914E4: action_pos (ADD EDI,0x4A0), no hint, on roads, 10 m (0x012C8500), smoothing on.
     const ai_results result = ai_vehicle_travel_to_a_point_do_frame(np, vp, ai->action_pos, 0xFFFFFFFFFFFFFFFFull, true, 10.0f, false, false, false, true);
     return result != AI_RESULT_FAILURE ? AI_RESULT_IN_PROGRESS : AI_RESULT_FAILURE;

@@ -2302,9 +2302,13 @@ bool weapons_test_bullet(weapon_fire_info& fire_info, const object* attacker, bo
         if (havok_raycast(muzzle_in, muzzle_out))
         {
             float best = 10000.0f;
-            // Original bug kept: the loop runs over the main ray's hit count while reading the muzzle ray's hits
+            // Original bug (fixed below): the loop ran over the main ray's hit count while reading the muzzle ray's hits
             // (checked in the asm), and the result is whether the main ray hit.
-            for (int i = 0; i < out.m_hits.getSize(); i++)
+            // Deviation (OpenRFG): never read past the muzzle ray's hits (the main count otherwise, as rfg.exe).
+            const int main_hits = out.m_hits.getSize();
+            const int muzzle_hits = muzzle_out.m_hits.getSize();
+            const int num_muzzle_hits = main_hits < muzzle_hits ? main_hits : muzzle_hits;
+            for (int i = 0; i < num_muzzle_hits; i++)
             {
                 const raycast_output::hit_info& h = muzzle_out.m_hits.begin()[i];
                 if (vec_dist(muzzle_in.start, h.hit_pos) < best)
@@ -2314,7 +2318,7 @@ bool weapons_test_bullet(weapon_fire_info& fire_info, const object* attacker, bo
                     fire_info.hit_pos = h.hit_pos;
                     fire_info.hit_handle = h.hit_object_handle;
                     fire_info.hit_shape_key = h.hit_havok_shape_key;
-                    fire_info.hit_alt_body_idx = objp->get_alt_hk_body_handle_index(h.hit_havok_handle);
+                    fire_info.hit_alt_body_idx = objp != nullptr ? objp->get_alt_hk_body_handle_index(h.hit_havok_handle) : 0xFFFFFFFF; // Deviation (OpenRFG): null check
                     fire_info.hit_normal = h.hit_normal;
                     fire_info.hit_physical_material = h.hit_physical_material;
                     fire_info.hit_effect_material = h.hit_effect_material;

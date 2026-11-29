@@ -1198,12 +1198,17 @@ void flyer_blow_up(flyer* fp)
     fp->engine_effects_stop();
 
     hkpRigidBody* body = havok_body_get_pointer(fp->havok_handle);
-    // Original bug kept: removing shrinks the array while the index walks up it, so every other action is left.
-    const int num_actions = body->m_actions.getSize();
-    for (int i = 0; i < num_actions; i++) {
-        hkpAction* action = body->m_actions[i];
-        if (action != NULL) {
-            Havok_world->removeAction(action);
+    // Original bug (fixed below): removing shrinks the array while the index walks up it, so every other action was left.
+    // Deviation (OpenRFG): remove the first action until none are left (or one will not go).
+    while (body->m_actions.getSize() > 0) {
+        const int before = body->m_actions.getSize();
+        hkpAction* action = body->m_actions[0];
+        if (action == NULL) {
+            break;
+        }
+        Havok_world->removeAction(action);
+        if (body->m_actions.getSize() >= before) {
+            break;
         }
     }
     // 0.2: packed as the half float 0x3E4D in rfg.exe

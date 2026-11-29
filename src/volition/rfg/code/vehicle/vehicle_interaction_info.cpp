@@ -308,8 +308,8 @@ bool vehicle_interaction_info::is_auto_connected_transition_active(const vehicle
 // 0x00B82860 (:499)
 void vehicle_interaction_info::get_waypoint_world_pos_orient(const vehicle* vp, int waypoint_id, vector& pos, matrix* orient, vector sub_uvec) const
 {
-    // Original bug kept: "&&" makes this unreachable, and a bad index reads outside the waypoints.
-    if (waypoint_id < 0 && num_waypoints <= waypoint_id) {
+    // Original bug (fixed below): "&&" made this unreachable, and a bad index read outside the waypoints.
+    if (waypoint_id < 0 || num_waypoints <= waypoint_id) { // Deviation (OpenRFG): "||"
         pos = vp->pos;
         if (orient != NULL) {
             *orient = vp->orient;
@@ -405,8 +405,11 @@ const vehicle_interaction_waypoint_transition* const vehicle_interaction_info::g
 void vi_info_get_animation_space(vanim_play_parameters& vpp, vehicle* vp, vi_human_manager* hm, anim* animp)
 {
     if (animp == NULL) {
-        // Original bug kept: without an object of type human this reads through null.
+        // Original bug (fixed below): without an object of type human this read through null.
         human* hp = hm->handle != 0xFFFFFFFF ? World.object_from_handle<human>(hm->handle) : NULL;
+        if (hp == NULL || hp->char_inst == NULL) {
+            return; // Deviation (OpenRFG): no human, no animation space.
+        }
         v_anim* action = vanim_get_action(hp->char_inst->vp, 0x400);
         if (action == NULL || anim_get_anim_from_handle(action->anim_handle) == NULL) {
             return;

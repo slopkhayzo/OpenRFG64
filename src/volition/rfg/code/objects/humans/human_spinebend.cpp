@@ -1012,8 +1012,8 @@ void human_spinebend_pre_process(human* hp)
                 {
                     multiplier = 1.4f;
                 }
-                // Original bug kept: pp is used unchecked below (always the player here, as is_player is set only for one).
-                else if (pp->cur_stance == HST_CROUCH)
+                // Original bug (fixed below): pp was used unchecked below (always the player here, as is_player is set only for one).
+                else if (pp != nullptr && pp->cur_stance == HST_CROUCH) // Deviation (OpenRFG): null check
                 {
                     const human_move_submodes submode = pp->movement_submode;
                     if (0.001f < pp->actual_velocity_mag || submode == HMSM_COVER_RIGHT_LEAN || submode == HMSM_COVER_LEFT_LEAN ||

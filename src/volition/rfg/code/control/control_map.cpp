@@ -806,11 +806,11 @@ static void controls_check_swap_confirm_cancel(const control_button_binding_info
     {
         const control_button_binding_info& b = Reversed_accept_cancel_bindings[i];
         button_binding_data& data = config.button_bindings[b.action];
-        // Original bug kept: the alternate button and stick direction come from the default table being installed
-        // (button_bindings), not from the reversed table.
+        // Original bug (fixed below): the alternate button and stick direction came from the default table being
+        // installed (button_bindings), not from the reversed table.
         data.button[0] = b.button;
-        data.button[1] = button_bindings[i].alt_button;
-        data.stick_dir = button_bindings[i].stick_dir;
+        data.button[1] = b.alt_button; // Deviation (OpenRFG): the reversed table's own
+        data.stick_dir = b.stick_dir;
     }
 }
 
@@ -1661,8 +1661,8 @@ bool control_steam_camera_control()
 // 0x006FB380 (:7244)
 // A localized hint text as the escaped UTF-16 the vint text reads in a char string (UI.md UI4, the menus' hints):
 // 0x80, then per character a tag and its two bytes (tag 1; +2 when the low byte is 0, +4 when the high byte is 0, a
-// zero byte written as 0xFF), then 0x08 and the terminator. Original bug kept: a character starting one or two bytes
-// before the end still writes its three bytes, up to two past the buffer.
+// zero byte written as 0xFF), then 0x08 and the terminator. Original bug (fixed below): a character starting one or two
+// bytes before the end still wrote its three bytes, up to two past the buffer.
 void controls_fill_options_button_hint(char* out_buf, unsigned int buf_capacity, const wchar_t* loca_text)
 {
     // Magic number: room for the start byte, the end byte and the terminator.
@@ -1678,7 +1678,7 @@ void controls_fill_options_button_hint(char* out_buf, unsigned int buf_capacity,
     out_buf[0] = '\x80';
     char* const end = out_buf + (buf_capacity - 1);
     char* p = out_buf + 1;
-    for (; *loca_text != L'\0' && p < end; p += 3, loca_text++)
+    for (; *loca_text != L'\0' && p + 3 <= end; p += 3, loca_text++) // Deviation (OpenRFG): a character only where its three bytes fit
     {
         const unsigned char low = (unsigned char)(*loca_text & 0xFF);
         const unsigned char high = (unsigned char)(*loca_text >> 8);
@@ -2703,8 +2703,8 @@ bool controls_get_button_image_name_pc(char* storage, int storage_len, unsigned 
     }
     else if ((button & CONTROL_TYPE_MASK) == CONTROL_TYPE_MOUSE)
     {
-        // Original bug kept: no check against the 5 mouse buttons of the table.
-        name = Control_pc_key_image_names[Control_pc_mouse_image_indicies[button & 0xFF]];
+        // Original bug (fixed below): no check against the 5 mouse buttons of the table.
+        name = (button & 0xFF) < 5 ? Control_pc_key_image_names[Control_pc_mouse_image_indicies[button & 0xFF]] : ""; // Deviation (OpenRFG): bounded
     }
     else
     {
@@ -2840,8 +2840,8 @@ bool controls_get_axis_image_name_pc(char* storage, char* storage2, int storage_
     }
     else if (type == CONTROL_TYPE_MOUSE)
     {
-        // Original bug kept: no check against the 3 mouse axes of the table.
-        name = Control_pc_key_image_names[Control_pc_mouse_axis_image_indicies[axis & 0xFF]];
+        // Original bug (fixed below): no check against the 3 mouse axes of the table.
+        name = (axis & 0xFF) < 3 ? Control_pc_key_image_names[Control_pc_mouse_axis_image_indicies[axis & 0xFF]] : ""; // Deviation (OpenRFG): bounded
     }
     else if (type == 0)
     {
@@ -2934,8 +2934,8 @@ bool controls_get_button_name_wide(wchar_t* btnName, int str_len, unsigned int b
     wchar_t name[256];
     if ((button & CONTROL_TYPE_MASK) == CONTROL_TYPE_KEYBOARD)
     {
-        char text[256];
-        // Original bug kept: the text stays unset for a key code of 256 or more.
+        char text[256] = {}; // Deviation (OpenRFG): empty for a key code of 256 or more
+        // Original bug (fixed above): the text stayed unset for a key code of 256 or more.
         if ((button & ~CONTROL_TYPE_KEYBOARD) < 0x100)
         {
             keen::formatString(text, 0x100, "[image:%s]", controls_get_key_image_name(button & ~CONTROL_TYPE_KEYBOARD));
@@ -3003,8 +3003,11 @@ bool controls_get_axis_name_wide(wchar_t* btnName, int str_len, unsigned int but
     }
     if (inverted)
     {
-        // Original bug kept: the destination is also the first argument.
-        _snwprintf_safe(btnName, str_len, L"%s %s", btnName, localization_get_display_string_req("MENU_PC_INV", nullptr));
+        // Original bug (fixed below): the destination was also the first argument.
+        wchar_t base_name[256];
+        wcsncpy(base_name, btnName, 255);
+        base_name[255] = L'\0';
+        _snwprintf_safe(btnName, str_len, L"%s %s", base_name, localization_get_display_string_req("MENU_PC_INV", nullptr)); // Deviation (OpenRFG): from a copy
     }
     return true;
 }
@@ -3041,9 +3044,9 @@ bool controls_get_key_button_axis_name_wide(wchar_t* btnName, int str_len, unsig
 bool controls_get_mouse_button_axis_name_wide(wchar_t* btnName, int str_len, unsigned int button)
 {
     const unsigned int buttons = button & ~CONTROL_TYPE_MOUSE;
-    wchar_t first[256];
-    wchar_t second[256];
-    // Original bug kept: a text stays unset for a button number of 5 or more.
+    wchar_t first[256] = {}; // Deviation (OpenRFG): empty for a button number of 5 or more
+    wchar_t second[256] = {};
+    // Original bug (fixed above): a text stayed unset for a button number of 5 or more.
     if ((buttons & 0xFF) < 5)
     {
         _snprintf_safe(first, 0x100, "[image:%S]", Control_pc_key_image_names[Control_pc_mouse_image_indicies[buttons & 0xFF]]);
@@ -3137,8 +3140,10 @@ bool controls_get_axis_name(char* btnName, int str_len, unsigned int button, uns
     }
     if (inverted)
     {
-        // Original bug kept: the destination is also the first argument, and sprintf has no length.
-        sprintf(btnName, "%s %S", btnName, localization_get_display_string_req("MENU_PC_INV", nullptr));
+        // Original bug (fixed below): the destination was also the first argument, and sprintf had no length.
+        char base_name[256];
+        strncpy_safe(base_name, btnName, sizeof(base_name));
+        _snprintf_safe(btnName, str_len, "%s %S", base_name, localization_get_display_string_req("MENU_PC_INV", nullptr)); // Deviation (OpenRFG): from a copy, bounded
     }
     return true;
 }
@@ -3171,9 +3176,9 @@ bool controls_get_key_button_axis_name(char* btnName, int str_len, unsigned int 
 bool controls_get_mouse_button_axis_name(char* btnName, int str_len, unsigned int button)
 {
     const unsigned int buttons = button & ~CONTROL_TYPE_MOUSE;
-    char first[256];
-    char second[256];
-    // Original bug kept: a text stays unset for a button number of 5 or more.
+    char first[256] = {}; // Deviation (OpenRFG): empty for a button number of 5 or more
+    char second[256] = {};
+    // Original bug (fixed above): a text stayed unset for a button number of 5 or more.
     if ((buttons & 0xFF) < 5)
     {
         _snprintf_safe(first, 0x100, "[image:%s]", Control_pc_key_image_names[Control_pc_mouse_image_indicies[buttons & 0xFF]]);

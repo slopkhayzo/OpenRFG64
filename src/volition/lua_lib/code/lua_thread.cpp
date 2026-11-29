@@ -339,13 +339,12 @@ void lua_execute_thread_immediate(lua_thread*& t)
 }
 
 // 0x00C30F50 (:809)
-// Marks the threads whose function name starts with prefix + "_". Original bug kept: the prefix is copied into a
-// 64-byte buffer unchecked.
+// Marks the threads whose function name starts with prefix + "_". Original bug (fixed below): the prefix was copied
+// into a 64-byte buffer unchecked.
 void lua_clear_threads(const char* prefix)
 {
     char full_prefix[64];
-    strcpy(full_prefix, prefix);
-    strcat(full_prefix, "_");
+    _snprintf_safe(full_prefix, sizeof(full_prefix), "%s_", prefix != NULL ? prefix : ""); // Deviation (OpenRFG): bounded
     for (int i = 0; i < Num_script_threads; i++)
     {
         if (does_prefix_match(Script_threads[i].func_name, full_prefix))

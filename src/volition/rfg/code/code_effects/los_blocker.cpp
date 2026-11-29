@@ -108,8 +108,9 @@ void los_blocker_do_frame()
         if (lbp->life_span.elapsed())
         {
             LOS_blocker_pool.free(lbp);
+            continue; // Deviation (OpenRFG): freed once
         }
-        // original bug kept: an expired blocker whose parent is also gone is freed a second time
+        // original bug (fixed above): an expired blocker whose parent is also gone was freed a second time
         if (lbp->parent_handle != 0xFFFFFFFF && World.object_from_handle(lbp->parent_handle) == nullptr)
         {
             LOS_blocker_pool.free(lbp);

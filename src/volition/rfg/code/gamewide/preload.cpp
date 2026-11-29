@@ -158,8 +158,8 @@ void preload_register_extension(const char* in_ext, void (*loader)(const char*))
         Registered_loaders[index].load = loader;
         return;
     }
-    // Original bug kept: 11 characters into the 10-character extension (it spills into the padding).
-    strncpy_safe(Registered_loaders[Num_registered_loaders].extension, ext, 11);
+    // Original bug (fixed below): 11 characters into the 10-character extension (it spilled into the padding).
+    strncpy_safe(Registered_loaders[Num_registered_loaders].extension, ext, sizeof(Registered_loaders[0].extension)); // Deviation (OpenRFG): the field's size
     Registered_loaders[Num_registered_loaders].load = loader;
     Num_registered_loaders++;
 }

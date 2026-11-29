@@ -183,11 +183,34 @@ static void vint_sub_remove_first(vint_data_group_subscription*& _subscriptions,
     {
         return;
     }
-    // Original bug kept: the search never moves past the first subscription, so any other one spins for ever
+    // Original bug (fixed below): the search never moved past the first subscription, so any other one spun for ever
+    // Deviation (OpenRFG): walk the list (it may close on itself); no match removes nothing.
+    vint_data_group_subscription* const head = sub;
     while (sub->callback_handle != _cb_handle || sub->event != _event || sub->doc_handle != _doc_handle)
     {
+        sub = sub->next;
+        if (sub == nullptr || sub == head)
+        {
+            return;
+        }
     }
-    // the head is always the one removed
+    if (sub != head)
+    {
+        // Deviation (OpenRFG): a match past the head is unlinked where it is.
+        if (sub->prev != nullptr)
+        {
+            sub->prev->next = sub->next;
+        }
+        if (sub->next != nullptr)
+        {
+            sub->next->prev = sub->prev;
+        }
+        sub->next = nullptr;
+        sub->prev = nullptr;
+        vint_sub_free(sub);
+        return;
+    }
+    // the head is the one removed
     if (sub->next == sub)
     {
         sub->next = nullptr;
@@ -233,13 +256,14 @@ static void vint_sub_trigger(vint_data_group_subscription* _subscriptions, vint_
 }
 
 // A variant template applied to the elements: a typeless element takes its type (zeroed), a typed one keeps it.
-static void vint_data_set_template(vint_variant* _elements, const vint_variant_type* _element_types, int _num_elements, int _max, const char* _message)
+static void vint_data_set_template(vint_variant* _elements, const vint_variant_type* _element_types, int _num_elements, int _max, int _array_size, const char* _message)
 {
     for (int i = 0; i < _num_elements; ++i)
     {
-        // Original bug kept: the bound tested is the count against the wrong limit (127 for the 32 item elements,
-        // 3 for the 8 event elements)
-        if (_num_elements > _max)
+        // Original bug (fixed below): the bound tested is the count against the wrong limit (127 for the 32 item
+        // elements, 3 for the 8 event elements). Deviation (OpenRFG): that limit is kept, and each element is also checked
+        // against the array's own size, so nothing is written past it.
+        if (_num_elements > _max || i >= _array_size)
         {
             break;
         }
@@ -991,7 +1015,7 @@ vint_data_item* vint_data_item::find(unsigned int _handle)
 // 0x0046B6E0 (:1140)
 void vint_data_item::set_template(const vint_variant_type* _element_types, int _num_elements)
 {
-    vint_data_set_template(m_elements, _element_types, _num_elements, 127, "vint_data_item::set_template() - Attempt to change element type after it's been established.");
+    vint_data_set_template(m_elements, _element_types, _num_elements, 127, (int)(sizeof(m_elements) / sizeof(m_elements[0])), "vint_data_item::set_template() - Attempt to change element type after it's been established.");
     m_num_elements = _num_elements;
 }
 
@@ -1167,8 +1191,8 @@ void vint_data_event::destroy()
 void vint_data_event::set_element(int _index, const vint_variant& _e)
 {
     // every set is an update (no change test); strings are copied
-    // Original bug kept: the bound is the item's 32, past the event's 8 elements
-    if (_index >= 32)
+    // Original bug (fixed below): the bound was the item's 32, past the event's 8 elements
+    if (_index < 0 || _index >= (int)(sizeof(m_elements) / sizeof(m_elements[0]))) // Deviation (OpenRFG): the event's own count
     {
         return;
     }
@@ -1210,8 +1234,8 @@ void vint_data_event::set_element(int _index, const vint_variant& _e)
 // 0x00463A20 (:1429)
 const vint_variant& vint_data_event::get_element(int _index) const
 {
-    // Original bug kept: the bound is 32, not 8
-    if (_index >= 32)
+    // Original bug (fixed below): the bound was 32, not 8
+    if (_index < 0 || _index >= (int)(sizeof(m_elements) / sizeof(m_elements[0]))) // Deviation (OpenRFG): the event's own count
     {
         return Vint_variant_empty;
     }
@@ -1360,7 +1384,7 @@ vint_data_event* vint_data_event::find(unsigned int _handle)
 // 0x0046B890 (:1637)
 void vint_data_event::set_template(const vint_variant_type* _element_types, int _num_elements)
 {
-    vint_data_set_template(m_elements, _element_types, _num_elements, 3, "vint_data_event::set_template() - Attempt to change element type after it's been established.");
+    vint_data_set_template(m_elements, _element_types, _num_elements, 3, (int)(sizeof(m_elements) / sizeof(m_elements[0])), "vint_data_event::set_template() - Attempt to change element type after it's been established.");
     m_num_elements = _num_elements;
 }
 

@@ -34,6 +34,7 @@
 #include "volition/rfg/code/spawn/ambient_prop_info.h"
 #include "volition/rfg/code/spawn/spawn_resource_manager.h"
 #include "volition/rfg/code/vehicle/vehicle_class.h"
+#include <cstdio> // OpenRFG: EMPTYCAR log
 #include "volition/rfg/code/weapons/aim_drift.h"
 #include "volition/rfg/code/weapons/weapons.h"
 #include "volition/vlib/code/math/bbox.h"
@@ -279,6 +280,22 @@ void npc::destroy_notify()
     {
         openrfg_log_with_callers("COURIER npc destroyed alive");
     }
+#ifdef OPENRFG_X64
+    // OpenRFG diagnostics: a living driver removed while the vehicle stays leaves an empty car on the road; log who did
+    // it (the first 40). do_frame_despawn_npc_critical also lands here, but destroys the vehicle right after.
+    if (!is_killed() && vehicle_handle != 0xFFFFFFFF)
+    {
+        static int Logged = 0;
+        vehicle* vp = World.object_from_handle<vehicle>(vehicle_handle);
+        if (Logged < 40 && vp != nullptr && !vp->obj_flags.destroyed && vehicle_passenger_get_seat(vp, this) == VSI_DRIVER)
+        {
+            Logged++;
+            char text[160];
+            snprintf(text, sizeof(text), "EMPTYCAR driver npc 0x%X destroyed alive, vehicle 0x%X stays at (%.0f, %.0f, %.0f)", get_handle(), vp->get_handle(), vp->pos.x, vp->pos.y, vp->pos.z);
+            openrfg_log_with_callers(text);
+        }
+    }
+#endif
     human::destroy_notify();
     if (is_killed())
     {

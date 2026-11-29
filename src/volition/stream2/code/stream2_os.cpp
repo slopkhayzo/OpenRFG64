@@ -24,10 +24,74 @@
 #include "volition/vlib/code/util/varray.h"
 #include "volition/vlib/code/vlib_core/vlib_assert.h"
 
+#include <atomic>
+#include <chrono>
 #include <new>
+#include <stdio.h>
 #include <string.h>
 
 static farray<stream2_os_device*, 3> Stream2_device; // 0x014F9D50
+
+// OpenRFG64 load timing: where the device threads spend a load (opening files, plain reads, compressed chain reads
+// with their inflate), reported with GS_LOAD's LOADTIME lines. Counters only; the requests are serviced as before.
+namespace {
+std::atomic<uint64_t> Io_requests{0}, Io_open_us{0}, Io_read_us{0}, Io_chain_us{0}, Io_bytes{0}, Io_chain_bytes{0};
+std::atomic<uint64_t> Io_deferred_overlapped{0}, Io_deferred_idle{0};
+uint64_t io_us_since(std::chrono::steady_clock::time_point t)
+{
+    return (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t).count();
+}
+}  // namespace
+
+void openrfg_cfile_io_reset();                       // keen_cfile.cpp
+#ifdef OPENRFG_X64
+// Read-while-inflate (keen_cfile.cpp): a chain read between begin and end may stage its inflate instead of running it
+// (end returns true); start runs the staged inflate on this thread's worker, finish waits for it (bytes inflated).
+void keen_cf_defer_begin();
+bool keen_cf_defer_end();
+void keen_cf_defer_start();
+unsigned int keen_cf_defer_finish();
+
+namespace {
+// The request whose inflate runs on the worker while this device thread reads the next one (still ACTIVE, out of
+// the queue; its file is already closed). Completed, in order, before any later request or when the thread idles.
+struct stream2_deferred_request
+{
+    stream2_os_request* r = nullptr;
+    cf_error_codes error = CF_ERROR_NONE;
+    unsigned int expected = 0;
+};
+thread_local stream2_deferred_request t_deferred;
+}  // namespace
+#endif
+void openrfg_cfile_io_report(char* text, size_t size); // keen_cfile.cpp
+
+void openrfg_stream2_io_reset()
+{
+    openrfg_cfile_io_reset();
+    Io_requests = 0;
+    Io_open_us = 0;
+    Io_read_us = 0;
+    Io_chain_us = 0;
+    Io_bytes = 0;
+    Io_chain_bytes = 0;
+    Io_deferred_overlapped = 0;
+    Io_deferred_idle = 0;
+}
+
+void openrfg_stream2_io_report(char* text, size_t size)
+{
+    const int n = snprintf(text, size, "LOADTIME stream2 devices: %llu requests; opening files %.0f ms, plain reads %.0f ms (%.1f MB), "
+                                       "compressed chain reads %.0f ms (%.1f MB out; inflates completed after another request's read %llu, "
+                                       "with the queue empty %llu)",
+                           (unsigned long long)Io_requests.load(), Io_open_us.load() / 1000.0, Io_read_us.load() / 1000.0,
+                           Io_bytes.load() / 1048576.0, Io_chain_us.load() / 1000.0, Io_chain_bytes.load() / 1048576.0,
+                           (unsigned long long)Io_deferred_overlapped.load(), (unsigned long long)Io_deferred_idle.load());
+    if (n > 0 && (size_t)n < size)
+    {
+        openrfg_cfile_io_report(text + n, size - (size_t)n);
+    }
+}
 static int Stream2_device_dvd = -1; // 0x014F9D1C, index in Stream2_device or -1 ("Disc", Disc_build only)
 static int Stream2_device_hdd = -1; // 0x014F9D20 ("HDD")
 static int Stream2_device_memory = -1; // 0x014F9D24 ("Memory", preloaded packfiles)
@@ -367,6 +431,46 @@ void stream2_os_device::release_handle(unsigned int _req)
 // 0x004AAF20 (:321)
 bool stream2_os_device::process()
 {
+    // OpenRFG64: completes the request whose inflate ran on the worker (see t_deferred), mapping its result as below.
+    // Called before any later request completes and before every return, so no request is left ACTIVE while idle.
+    auto finish_deferred = [this](bool idle) {
+#ifdef OPENRFG_X64
+        stream2_os_request* const d = t_deferred.r;
+        if (d == nullptr)
+        {
+            return;
+        }
+        t_deferred.r = nullptr;
+        if (idle)
+        {
+            ++Io_deferred_idle;
+        }
+        else
+        {
+            ++Io_deferred_overlapped;
+        }
+        const unsigned int total = keen_cf_defer_finish();
+        cf_error_codes error = t_deferred.error;
+        if (error == CF_ERROR_NONE && total != t_deferred.expected)
+        {
+            error = CF_ERROR_READ; // what cf_read_compressed_chain sets on a short inflate
+        }
+        cs.enter();
+        d->bytes_read = total;
+        if (error == CF_ERROR_NONE)
+        {
+            d->status = SREQ_DONE;
+        }
+        else
+        {
+            d->status = error != CF_ERROR_ABORT ? SREQ_ERROR_UNKNOWN : SREQ_CANCEL;
+        }
+        cs.leave();
+#else
+        (void)idle;
+#endif
+    };
+
     trigger_event.wait();
     cs.enter();
     if (thread_shutdown)
@@ -386,17 +490,20 @@ bool stream2_os_device::process()
         if (thread_shutdown)
         {
             cs.leave();
+            finish_deferred(true);
             return false;
         }
         cs.leave();
         if (processing_paused)
         {
+            finish_deferred(true);
             return true;
         }
         cs.enter();
         if (q == 0xFFFF)
         {
             cs.leave();
+            finish_deferred(true);
             return true;
         }
         stream2_os_request* const r = &request_pool[q];
@@ -405,20 +512,25 @@ bool stream2_os_device::process()
 
         if (r->status == SREQ_CANCEL_PENDING)
         {
+            finish_deferred(false);
             cs.enter();
             request_queue_remove(request_pool, q, r);
             r->status = SREQ_CANCEL;
         }
         else
         {
+            ++Io_requests;
+            const auto t_open = std::chrono::steady_clock::now();
             cfile* f = r->file.preopened;
             if (f == nullptr)
             {
                 f = cf_open(r->file.filename, "rb", PLATFORM_PC, true);
             }
+            Io_open_us += io_us_since(t_open);
             r->p_cfile = f;
             if (f == nullptr)
             {
+                finish_deferred(false);
                 cs.enter();
                 request_queue_remove(request_pool, q, r);
                 r->status = SREQ_ERROR_FOPEN;
@@ -430,22 +542,43 @@ bool stream2_os_device::process()
                     cf_close(r->p_cfile);
                 }
                 r->p_cfile = nullptr;
+                finish_deferred(false);
                 cs.enter();
                 request_queue_remove(request_pool, q, r);
                 r->status = SREQ_CANCEL;
             }
             else
             {
+                const auto t_read = std::chrono::steady_clock::now();
+                bool deferred = false;
                 cf_seek(r->p_cfile, (int)r->file.offset, CF_SEEK_SET);
                 if (r->file.chain_read)
                 {
+#ifdef OPENRFG_X64
+                    keen_cf_defer_begin();
+#endif
                     r->bytes_read = cf_read_compressed_chain(r->file.chain_dest, r->file.size, r->file.chain_size, (unsigned int)r->file.chain_num_reads, r->p_cfile);
+#ifdef OPENRFG_X64
+                    deferred = keen_cf_defer_end();
+#endif
+                    Io_chain_us += io_us_since(t_read);
+                    Io_chain_bytes += r->bytes_read;
                 }
                 else
                 {
                     r->bytes_read = cf_read(r->file.dest, r->file.size, r->p_cfile, true);
                     cf_wait_async(r->p_cfile);
+                    Io_read_us += io_us_since(t_read);
+                    Io_bytes += r->bytes_read;
                 }
+                // The previous request inflated while this one read: complete it first, keeping the queue order.
+                finish_deferred(false);
+#ifdef OPENRFG_X64
+                if (deferred)
+                {
+                    keen_cf_defer_start();
+                }
+#endif
                 cs.enter();
                 const cf_error_codes error = cf_error(r->p_cfile);
                 if (r->file.preopened == nullptr)
@@ -453,7 +586,17 @@ bool stream2_os_device::process()
                     cf_close(r->p_cfile);
                 }
                 r->p_cfile = nullptr;
-                if (error == CF_ERROR_NONE)
+                if (deferred)
+                {
+#ifdef OPENRFG_X64
+                    // Inflating on the worker: stays ACTIVE (its handle cannot be released, cancel only marks it) and
+                    // leaves the queue so the next request is read meanwhile.
+                    t_deferred.r = r;
+                    t_deferred.error = error;
+                    t_deferred.expected = r->bytes_read;
+#endif
+                }
+                else if (error == CF_ERROR_NONE)
                 {
                     r->status = SREQ_DONE;
                 }

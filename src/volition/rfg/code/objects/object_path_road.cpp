@@ -295,7 +295,11 @@ float object_path_road::get_width(float u) const
     const float t = (float)((double)u - (double)(int)floor((double)u));
     const float s = t * t * 3.0f - t * t * 2.0f * t;
     const road_spline_point* points = spline_data.points.to_pointer();
-    // Original bug kept: at the last point this reads the width of the point after it.
+    // Original bug (fixed below): at the last point this read the width of the point after it.
+    if (index + 1 >= spline_data.num_points)
+    {
+        return points[index].width; // Deviation (OpenRFG): the last point's own width
+    }
     return points[index].width * (1.0f - s) + points[index + 1].width * s;
 }
 

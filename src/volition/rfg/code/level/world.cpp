@@ -88,6 +88,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "backends/seams.h" // OpenRFG (backends): seams (rfgphys attaches its hooks to them)
+void openrfg_load_mark(const char* phase); // loading.cpp: OpenRFG64 LOADTIME lines
 
 // Object names: a fixed pool of 2048 strings with free and used lists (alloc_obj_name / dealloc_obj_name); an object
 // stores the index of its name (set_object_name / get_object_name, "" when it has none).
@@ -534,6 +535,7 @@ bool world::load_territory()
     Load_timer_indent += 2;
     GAME_TRACE("world", "territory load starts: %s", pending_filename);
     world_zone* start_zone = init_territory(pending_filename, sl_flags.pending_new_game, sl_flags.pending_single_zone);
+    openrfg_load_mark("job: init_territory");
     if (start_zone == nullptr)
     {
         console_printf("Could not find territory %s\n", pending_filename);
@@ -547,6 +549,7 @@ bool world::load_territory()
     timer_get(TIMER_MILLISECONDS);
     Load_timer_indent += 2;
     game_time_of_day_load_global(territory_name);
+    openrfg_load_mark("job: time of day");
     Load_timer_indent -= 2;
     timer_get(TIMER_MILLISECONDS);
     Load_timer_indent += 2;
@@ -569,6 +572,7 @@ bool world::load_territory()
             return false;
         }
     }
+    openrfg_load_mark("job: districts");
     Load_timer_indent -= 2;
     if (!sl_flags.pending_new_game)
     {
@@ -1557,6 +1561,7 @@ bool world::post_load_stream(world_zone* start_zone)
     char persistent_filename[64];
     rfg_zonex_get_persistent_zone_filename(persistent_filename, sizeof(persistent_filename), start_zone->name);
     serialize_zone(persistent, zone_find(persistent_filename), false);
+    openrfg_load_mark("job: persistent zone");
 
     // The player start: the start zone's centre for a new game (refined below), else the saved one.
     bool new_game = false;
@@ -1600,6 +1605,7 @@ bool world::post_load_stream(world_zone* start_zone)
     timer_get(TIMER_MILLISECONDS);
     Load_timer_indent += 2;
     stream_hard_wait();
+    openrfg_load_mark("job: first stream wait (the start zone)");
     if (Game_boot_exit_flag)
     {
         return false;
@@ -1636,6 +1642,7 @@ bool world::post_load_stream(world_zone* start_zone)
         Load_timer_indent += 2;
         game_track_mem_usage_start("gamestate_gp_level_init_post level");
         gamestate_gp_level_init_post();
+        openrfg_load_mark("job: gamestate_gp_level_init_post");
         game_track_mem_usage_end(false);
         Load_timer_indent -= 2;
     }
@@ -1660,6 +1667,7 @@ bool world::post_load_stream(world_zone* start_zone)
     timer_get(TIMER_MILLISECONDS);
     Load_timer_indent += 2;
     stream_hard_wait();
+    openrfg_load_mark("job: second stream wait");
     if (Game_boot_exit_flag)
     {
         return false;

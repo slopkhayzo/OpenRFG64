@@ -42,11 +42,13 @@ namespace
     void (*g_set_dlss_mode)(int) = nullptr; // (a plugin without DLSS's modes has none)
     void (*g_set_frame_generation)(int) = nullptr; // (nor one without frame generation)
     void (*g_add_emitter)(const float*, const float*, float, float, const void*) = nullptr; // (nor one without emitters)
+    void (*g_add_emitter_textured)(const float*, const float*, float, float, const void*, int) = nullptr; // (nor an older one)
 }
 
 // The particle renderer's sink for the particles that give light (rl_particle_renderer.cpp): rfgrt's
 // rfgrt_screen_quads once the plugin says it takes them (GI.ScreenLight with a GI that traces).
 extern void (*Rl_rt_screens_sink)(const rfgrt_screen_quad* quads, unsigned int count);
+extern int (*Rl_sky_haze_skip)(); // rl_scene_renderer.cpp: the game's sky haze stays off where the path tracer's fog did it
 
 bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
 {
@@ -67,6 +69,8 @@ bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
     g_set_frame_generation = reinterpret_cast<void (*)(int)>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_set_frame_generation")));
     g_add_emitter = reinterpret_cast<void (*)(const float*, const float*, float, float, const void*)>(
         reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_add_emitter")));
+    g_add_emitter_textured = reinterpret_cast<void (*)(const float*, const float*, float, float, const void*, int)>(
+        reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_add_emitter_textured")));
     if (set_binding == nullptr || initialize == nullptr || state == nullptr || g_set_active == nullptr)
     {
         return false;
@@ -82,6 +86,10 @@ bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
     if (emitters != nullptr && emitters_on != nullptr && emitters_on() != 0)
     {
         Rl_rt_screens_sink = emitters;
+    }
+    if (const auto sky_hazed = reinterpret_cast<int (*)()>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_sky_hazed"))))
+    {
+        Rl_sky_haze_skip = sky_hazed;
     }
     return state() == 2;
 }
@@ -107,9 +115,13 @@ void openrfg_rt_set_frame_generation(bool on)
     }
 }
 
-void openrfg_rt_add_emitter(const float position[3], const float color[3], float radius, float range, const void* key)
+void openrfg_rt_add_emitter(const float position[3], const float color[3], float radius, float range, const void* key, int bitmap)
 {
-    if (g_add_emitter != nullptr)
+    if (g_add_emitter_textured != nullptr)
+    {
+        g_add_emitter_textured(position, color, radius, range, key, bitmap);
+    }
+    else if (g_add_emitter != nullptr)
     {
         g_add_emitter(position, color, radius, range, key);
     }

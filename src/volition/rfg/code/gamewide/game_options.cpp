@@ -40,6 +40,8 @@ char Coop_join_address[64] = "127.0.0.1";
 int Coop_port = 27420;
 extern bool Cheats_allow_saving; // OpenRFG: the cheats menu's "Allow saving with cheats" (stats.cpp), kept in the ini below
 extern int Vfx_screen_lights; // OpenRFG (VOM): the screens' light while path tracing (vfx_effect.cpp), kept in the ini below
+extern float RL_star_brightness; // OpenRFG: the stars' brightness over the game's (rl_star_field.cpp), kept in the ini below
+extern int Rl_sky_haze; // OpenRFG: the sky haze (rl_scene_renderer.cpp), kept in the ini below
 #include "volition/rfg/code/control/control_map.h"
 #include "volition/rfg/code/interface/option_menus/option_menu_system.h"
 
@@ -191,6 +193,14 @@ void game_options_ini_file_read_writer<0>::parse_display_settings(keen::FilePath
     // OpenRFG (VOM): the screens' light while path tracing (0 the path tracer's from their particles, 1 game lights as in
     // STANDARD; vfx_effect.cpp Vfx_screen_lights).
     Vfx_screen_lights = keen::readIniFileInt(path, "graphics", "screen_lights", Vfx_screen_lights) != 0 ? 1 : 0;
+    // OpenRFG: the stars' brightness over the game's (0 to 20; 1 the game's).
+    RL_star_brightness = keen::readIniFileFloat(path, "graphics", "star_brightness", RL_star_brightness);
+    if (!(RL_star_brightness >= 0.0f && RL_star_brightness <= 20.0f))
+    {
+        RL_star_brightness = 1.0f;
+    }
+    // OpenRFG: the sky haze over the sky and the landmarks (rl_scene_renderer.cpp; 0 off, 1 on).
+    Rl_sky_haze = keen::readIniFileInt(path, "graphics", "sky_haze", Rl_sky_haze) != 0 ? 1 : 0;
     // OpenRFG: World Detail Distance (0 normal, 1 high, 2 ultra; stream_world_detail_level_radius).
     rl_lod_set_world_detail_level(lod, keen::readIniFileInt(path, "graphics", "world_detail_distance", rl_lod_get_world_detail_level(lod)));
     // OpenRFG: LOD Detail and Draw Distance (0 normal, 1 high, 2 very high; rl_lod_detail_distance, rl_draw_distance).
@@ -376,6 +386,8 @@ extern int Ambient_spawn_mult; // OpenRFG: likewise
 extern char Coop_join_address[64]; // OpenRFG: likewise (co-op)
 extern int Coop_port; // OpenRFG: likewise (co-op)
 extern int Vfx_screen_lights; // OpenRFG (VOM): the screens' light while path tracing (vfx_effect.cpp), written below
+extern float RL_star_brightness; // OpenRFG: rl_star_field.cpp, written below
+extern int Rl_sky_haze; // OpenRFG: rl_scene_renderer.cpp, written below
 
 #include "volition/rfg/code/gamewide/game_options.h"
 #include "volition/audio_lib/code/audiolib_api.h"
@@ -974,6 +986,8 @@ void game_options_ini_file_read_writer<1>::parse_display_settings(keen::FilePath
     }
     keen::writeIniFileInt(path, "graphics", "dynamic_lights", rl_lod_get_dynamic_lights_level(lod)); // OpenRFG
     keen::writeIniFileInt(path, "graphics", "screen_lights", Vfx_screen_lights); // OpenRFG (VOM)
+    keen::writeIniFileFloat(path, "graphics", "star_brightness", RL_star_brightness); // OpenRFG
+    keen::writeIniFileInt(path, "graphics", "sky_haze", Rl_sky_haze); // OpenRFG
     keen::writeIniFileInt(path, "graphics", "world_detail_distance", rl_lod_get_world_detail_level(lod)); // OpenRFG
     keen::writeIniFileInt(path, "graphics", "lod_detail", rl_lod_get_lod_detail_level(lod)); // OpenRFG
     keen::writeIniFileInt(path, "graphics", "draw_distance", rl_lod_get_draw_distance_level(lod)); // OpenRFG

@@ -304,8 +304,8 @@ static bool cartographer_mover_collect_cb(object* hit_objp, unsigned int shape_k
         {
             vector bmin, bmax;
             mp->get_bbox(bmin, bmax);
-            // Original bug kept: bmin - bmin, so the "center" is the corner bmin.
-            vector center((bmin.x - bmin.x) * 0.5f + bmin.x, 0.0f, (bmin.z - bmin.z) * 0.5f + bmin.z);
+            // Original bug (fixed below): bmin - bmin, so the "center" was the corner bmin.
+            vector center((bmax.x - bmin.x) * 0.5f + bmin.x, 0.0f, (bmax.z - bmin.z) * 0.5f + bmin.z); // Deviation (OpenRFG): the real center
             const vector map_center = Cartographer.get_center_pos_world();
             if (Cartographer.get_zoom_radius() + Mini_bldg_collect_radius < vec_xz_dist(center, map_center))
             {
@@ -346,8 +346,8 @@ static bool cartographer_mover_collect_cb(object* hit_objp, unsigned int shape_k
     {
         vector bmin, bmax;
         mp->get_bbox(bmin, bmax);
-        // Original bug kept: bmin - bmin, as above.
-        vector center((bmin.x - bmin.x) * 0.5f + bmin.x, 0.0f, (bmin.z - bmin.z) * 0.5f + bmin.z);
+        // Original bug (fixed below): bmin - bmin, as above.
+        vector center((bmax.x - bmin.x) * 0.5f + bmin.x, 0.0f, (bmax.z - bmin.z) * 0.5f + bmin.z); // Deviation (OpenRFG): the real center
         const vector map_center = Cartographer.get_center_pos_world();
         if (Cartographer.get_zoom_radius() + Mini_bldg_collect_radius < vec_xz_dist(center, map_center))
         {
@@ -1880,8 +1880,8 @@ void cartographer::collect_humans()
                 ai_system* ai = np != nullptr ? np->get_ai() : nullptr;
                 if (ai == nullptr || ai->is_in_player_squad(false) != target)
                 {
-                    // Original bug kept: np is not checked here.
-                    add = np->npc_flags.activity_related || np->npc_flags.always_show_on_minimap || gsm_get_alert_level() != ALERT_LEVEL_GREEN;
+                    // Original bug (fixed below): np was not checked here.
+                    add = np != nullptr && (np->npc_flags.activity_related || np->npc_flags.always_show_on_minimap || gsm_get_alert_level() != ALERT_LEVEL_GREEN); // Deviation (OpenRFG): null check
                 }
             }
             else if (disposition == TEAM_DISPOSITION_FRIENDLY)
@@ -1889,8 +1889,8 @@ void cartographer::collect_humans()
                 npc* np = World.object_cast<npc>(hp);
                 if (player_get_meta_data()->get_upgrade_value(0x11) > 0)
                 {
-                    // Original bug kept: np is not checked here.
-                    add = np->hflags.activity_ha_hostage;
+                    // Original bug (fixed below): np was not checked here.
+                    add = np != nullptr && np->hflags.activity_ha_hostage; // Deviation (OpenRFG): null check
                 }
             }
             else
@@ -2444,7 +2444,7 @@ void cartographer::render_structures(float zoom_scale)
     structure_buff& structures = m_collected_structures[0];
     farray<unsigned int,512> high;
     farray<unsigned int,512> med;
-    // Original bug kept: 32 entries each and no check, for up to 512 movers.
+    // Original bug (fixed below): 32 entries each and no check, for up to 512 movers.
     object_mover* masked_edf[32];
     object_mover* masked_non_edf[32];
     int num_masked_edf = 0;
@@ -2463,11 +2463,13 @@ void cartographer::render_structures(float zoom_scale)
         {
             if (mp != nullptr)
             {
-                masked_edf[num_masked_edf++] = mp;
+                if (num_masked_edf < 32) { // Deviation (OpenRFG): bounded
+                    masked_edf[num_masked_edf++] = mp;
+                }
                 sort_important_mover(this, mp, handle, med, high);
             }
         }
-        else if ((flags & 8) != 0 && mp != nullptr)
+        else if ((flags & 8) != 0 && mp != nullptr && num_masked_non_edf < 32) // Deviation (OpenRFG): bounded
         {
             masked_non_edf[num_masked_non_edf++] = mp;
         }
@@ -3163,7 +3165,8 @@ void cartographer::add_patrol_path(unsigned int obj, bool edf_patrol)
         m_patrol_routes.remove(index);
         return;
     }
-    const int num_nodes = nodes.size();
+    // Deviation (OpenRFG): at most 510 nodes, so the two doubled ends fit the 512 spline points.
+    const int num_nodes = nodes.size() > 510 ? 510 : nodes.size();
     if (num_nodes < 2)
     {
         m_patrol_routes.remove(index);
@@ -3172,9 +3175,9 @@ void cartographer::add_patrol_path(unsigned int obj, bool edf_patrol)
     // The spline's end points are doubled.
     route.spline_points[0].x = nodes[0]->pos.x;
     route.spline_points[0].y = nodes[0]->pos.z;
-    // Magic number: 0x1FF (511), the copy stops one short of the 512 node cap. Original bug kept: with 512
-    // nodes the last middle point is skipped, and the doubled end at num_nodes + 1 leaves a gap in the spline.
-    for (int i = 0; i < num_nodes && i < 0x1FF; i++)
+    // Original bug (fixed above): 0x1FF (511) stopped the copy one short of the 512 node cap, so with 512 nodes the last
+    // middle point was skipped and the doubled end at num_nodes + 1 was written past the 512 spline points.
+    for (int i = 0; i < num_nodes; i++)
     {
         route.spline_points[i + 1].x = nodes[i]->pos.x;
         route.spline_points[i + 1].y = nodes[i]->pos.z;
@@ -3406,8 +3409,9 @@ void cartographer::render_patrol_routes(float zoom_scale, bool is_full)
         get_path_screen_pts(screen_pts, route, is_full, true);
         render_path_route(screen_pts, is_full, false, zoom_scale, 0x180, route.edf_route, true);
     }
-    // Original bug kept: each removal shifts the later indices, so a second removal in a frame takes the wrong route.
-    for (int i = 0; i < gone.size(); i++)
+    // Original bug (fixed below): each removal shifts the later indices, so a second removal in a frame took the wrong route.
+    // Deviation (OpenRFG): remove from the highest index down (gone is filled in rising order).
+    for (int i = gone.size() - 1; i >= 0; i--)
     {
         m_patrol_routes.remove(gone[i]);
     }
@@ -5864,8 +5868,8 @@ void cartographer::load_district_boundries(cfile* cf)
 // 0x00863900 (:8600)
 district_boundries* cartographer::get_district_boundry(int index)
 {
-    // Original bug kept: index == size passes.
-    if (index <= fsm_district_boundries.size() && index > -1)
+    // Original bug (fixed below): index == size passed.
+    if (index < fsm_district_boundries.size() && index > -1) // Deviation (OpenRFG): "<"
     {
         return &fsm_district_boundries[index];
     }
@@ -5881,13 +5885,13 @@ int cartographer::get_num_district_boundries()
 // 0x00863940 (:8618)
 void cartographer::get_district_boundry_point(int district, int index, vector& pnt)
 {
-    // Original bug kept: district == size and index == num_indices pass.
-    if (district > fsm_district_boundries.size() || district < 0)
+    // Original bug (fixed below): district == size and index == num_indices passed.
+    if (district >= fsm_district_boundries.size() || district < 0) // Deviation (OpenRFG): ">="
     {
         return;
     }
     const district_boundries& boundry = fsm_district_boundries[district];
-    if (index > boundry.num_indices || index < 0)
+    if (index >= boundry.num_indices || index < 0) // Deviation (OpenRFG): ">="
     {
         return;
     }

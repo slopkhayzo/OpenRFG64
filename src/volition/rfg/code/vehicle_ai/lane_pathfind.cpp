@@ -238,14 +238,17 @@ static bool are_lanes_adjacent(const lane_spline* test_lane, const lane_spline* 
 }
 
 // 0x00BCCEC0 (:322): LTCG, tree_node in EAX. Walks the search tree back from the goal into a forward path, dropping the
-// lane before a lane change. Original bug: an empty pool writes through null (0x00BCCF2B), as the inlined pop assumes a
-// node. Written with the helpers, the null reaches the same write.
+// lane before a lane change. Original bug (fixed below): an empty pool wrote through null (0x00BCCF2B), as the inlined pop
+// assumes a node.
 static void create_lane_path(lane_path_node** path, lane_search_node* tree_node)
 {
     lane_path_node* backward = nullptr;
     for (lane_search_node* lsn = tree_node; lsn != nullptr; lsn = lsn->parent.to_pointer())
     {
         lane_path_node* node = get_free_lane_path_node();
+        if (node == nullptr) {
+            break; // Deviation (OpenRFG): an empty pool ends the path here.
+        }
         node->lane = lsn->lane.to_pointer();
         path_list_append(backward, node);
     }
@@ -319,8 +322,8 @@ static void query_start_side(lane_search_node* start_node, bool left_side, const
     }
 }
 
-// A lane change from a node the search has reached. Original bug: the GPS test reads the link after the forward links,
-// whichever side is being changed to (EBP is left at the forward link count, 0x00BD4427).
+// A lane change from a node the search has reached. Original bug (fixed below): the GPS test read the link after the
+// forward links, whichever side is being changed to (EBP is left at the forward link count, 0x00BD4427).
 static void query_side(lane_search_node* lsn, bool left_side, const vector& goal_pos, int include_filter, int exclude_filter, bool gps_search)
 {
     const short link_index = left_side ? lsn->left_link_index : lsn->right_link_index;
@@ -334,7 +337,8 @@ static void query_side(lane_search_node* lsn, bool left_side, const vector& goal
         return;
     }
     float cost = LANE_CHANGE_COST;
-    if (gps_search && (search_link(lsn, lsn->num_forward_links)->lane.to_pointer()->spline_flags & LANE_FLAG_GPS_HALF_COST) != 0)
+    // Deviation (OpenRFG): test the lane being changed to.
+    if (gps_search && side != nullptr && (side->lane.to_pointer()->spline_flags & LANE_FLAG_GPS_HALF_COST) != 0)
     {
         cost = 3.0f;
     }

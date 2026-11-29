@@ -323,8 +323,8 @@ static void wc_hud_item_players_process(vint_data_item* item)
     else
     {
         wrecking_crew_get_player_name(Wrecking_crew_current_player, name, 0x20);
-        // Original bug kept: the 0x60-byte buffer is passed as 0x180 bytes (a 32-character name encodes in 0x60).
-        vint_encode_wide_text(encoded, 0x180, name);
+        // Original bug (fixed below): the 0x60-byte buffer was passed as 0x180 bytes (a 32-character name encodes in 0x60).
+        vint_encode_wide_text(encoded, sizeof(encoded), name); // Deviation (OpenRFG): the buffer's own size
         item->set_element(1, vint_variant((const char*)encoded));
     }
     int cur_element = 2;
@@ -708,12 +708,10 @@ static void wc_hud_item_splash_barrels_process(vint_data_item* item)
     {
         return;
     }
-    // Original bug kept: five rows (23 elements) are written to the 15-element template of three rows; the two
-    // mini rows push the third row and the total past it.
+    // Original bug (fixed below): five rows (23 elements) were written to the 15-element template of three rows; the
+    // two mini rows pushed the third row and the total past it. // Deviation (OpenRFG): the template's three rows.
     handle_barrel_row(item, &cur_element, &barrel_set.row_one);
-    handle_barrel_row(item, &cur_element, &barrel_set.mini_row_one);
     handle_barrel_row(item, &cur_element, &barrel_set.row_two);
-    handle_barrel_row(item, &cur_element, &barrel_set.mini_row_two);
     handle_barrel_row(item, &cur_element, &barrel_set.row_three);
     char text[0x60];
     vint_encode_wide_text(text, 0x60, barrel_set.final_row_label);
@@ -1128,8 +1126,8 @@ void hud_ui_wrecking_crew_render()
 // 0x0089A900 (:1472)
 int hud_ui_wrecking_crew_get_doc_handle(hud_wrecking_crew_docs doc)
 {
-    // Original bug kept: HWCD_NONE (-1) passes the check and reads before the table.
-    if (doc < NUM_HUD_WRECKING_CREW_DOCS)
+    // Original bug (fixed below): HWCD_NONE (-1) passed the check and read before the table.
+    if (doc >= 0 && doc < NUM_HUD_WRECKING_CREW_DOCS) // Deviation (OpenRFG): not below the table
     {
         return Wrecking_crew_doc_handles[doc];
     }

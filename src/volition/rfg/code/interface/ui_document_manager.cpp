@@ -886,22 +886,15 @@ void ui_reload_bitmat_sheet_table_file(int dlc_id)
     {
         base_array<char*>& sheets = My_vint_project_settings.include_bmp_sheets;
         const int old_count = sheets.size();
-        // Original bug kept: the removal shifts the next entry into i, which the loop then skips, so those names leak.
-        // The bound is the old count (0x008C7277), so the walk goes past the new end and the count ends at the mark.
-        for (int i = (int)Num_sheets_data_mark; i < old_count; i++)
+        // Original bug (fixed below): the removal shifted the next entry into i, which the loop then skipped, so those
+        // names leaked (and past the new end stale copies were deleted again).
+        // Deviation (OpenRFG): from the end down to the mark, each name deleted once.
+        (void)old_count;
+        while (sheets.size() > (int)Num_sheets_data_mark)
         {
-            char* const name = sheets[i];
-            delete[] name;
-            sheets.remove(i);
-            // Deviation from rfg.exe: past the new end it deletes stale copies of a name again, a double free. Those
-            // copies are cleared here so that the delete above does nothing for them.
-            for (int j = i + 1; j < old_count; j++)
-            {
-                if (sheets[j] == name)
-                {
-                    sheets[j] = nullptr;
-                }
-            }
+            const int last = sheets.size() - 1;
+            delete[] sheets[last];
+            sheets.remove(last);
         }
         Num_bitmap_sheets = Num_bitmap_sheets_data_mark;
         Num_bitmap_images = Num_bitmap_images_data_mark;

@@ -487,8 +487,10 @@ ai_results move_to_melee_range_action::do_action(npc* np) const
         {
             const float dx = np->pos.x - params.target->pos.x;
             const float dz = np->pos.z - params.target->pos.z;
-            // Original quirk kept: a squared distance compared with a distance. Over a ledge the target can't be reached.
-            if (dx * dx + dz * dz <= ai->desired_melee_move->ai_max_dist && 1.2f < fabsf(np->pos.y - params.target->pos.y))
+            // Over a ledge the target can't be reached. Deviation (OpenRFG): rfg.exe compares the squared distance with the
+            // distance, so the npc only gave up almost under the target and ran in place below the ledge until then.
+            const float max_dist = ai->desired_melee_move->ai_max_dist;
+            if (dx * dx + dz * dz <= max_dist * max_dist && 1.2f < fabsf(np->pos.y - params.target->pos.y))
             {
                 return AI_RESULT_FAILURE;
             }

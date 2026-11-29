@@ -70,6 +70,7 @@ if(RFGRT_X64)
     dxc_shader(CORE_SHADERS light_shadow_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/light_shadow.hlsl)
     dxc_shader(CORE_SHADERS reflect_trace_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/reflect_trace.hlsl)
     dxc_shader(CORE_SHADERS refl_temporal_cs cs_6_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/refl_temporal.hlsl)
+    dxc_shader(CORE_SHADERS refl_filter_cs cs_6_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/refl_filter.hlsl)
     dxc_shader(CORE_SHADERS cache_update_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/cache_update.hlsl)
     dxc_shader(CORE_SHADERS cache_resolve_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/cache_resolve.hlsl)
     dxc_shader(CORE_SHADERS sky_update_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/sky_update.hlsl)
@@ -80,6 +81,7 @@ if(RFGRT_X64)
     dxc_shader(CORE_SHADERS glass_light_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/glass_light.hlsl)
     dxc_shader(CORE_SHADERS glass_filter_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/glass_filter.hlsl)
     dxc_shader(CORE_SHADERS sun_tint_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/sun_tint.hlsl)
+    dxc_shader(CORE_SHADERS view_tint_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/view_tint.hlsl)
     dxc_shader(CORE_SHADERS fog_inject_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/fog_inject.hlsl)
     dxc_shader(CORE_SHADERS fog_integrate_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/fog_integrate.hlsl)
     dxc_shader(CORE_SHADERS fog_apply_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/fog_apply.hlsl)
@@ -141,6 +143,7 @@ fxc_shader(PLUGIN_SHADERS apply_result_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src
 fxc_shader(PLUGIN_SHADERS debug_view_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/debug_view_ps.hlsl)
 fxc_shader(PLUGIN_SHADERS radiance_view_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/radiance_view_ps.hlsl)
 fxc_shader(PLUGIN_SHADERS fog_composite_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/fog_composite_ps.hlsl)
+fxc_shader(PLUGIN_SHADERS tint_composite_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/tint_composite_ps.hlsl)
 
 add_library(rfgrt SHARED
     src/rfgrt/main.cpp

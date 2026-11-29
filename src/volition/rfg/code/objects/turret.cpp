@@ -735,8 +735,8 @@ bool turret::stream(bool load)
         {
             World.destroy_object(this, false);
         }
-        // Original bug kept: only cycling weapons lose their callbacks, though every weapon gets them on load.
-        if (t_info->flags.cycle_primary_weapon)
+        // Original bug (fixed below): only cycling weapons lost their callbacks, though every weapon gets them on load.
+        // Deviation (OpenRFG): every weapon.
         {
             weapon* wp = get_weapon_inst();
             if (wp != nullptr)
@@ -744,7 +744,6 @@ bool turret::stream(bool load)
                 turret_clear_weapon_callbacks(wp);
             }
         }
-        if (t_info->flags.cycle_secondary_weapon)
         {
             weapon* wp = get_secondary_weapon_inst();
             if (wp != nullptr)

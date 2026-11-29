@@ -1282,11 +1282,11 @@ void animlib_copy_render_matrices(int aim_handle, matrix43* dest)
 }
 
 // 0x00C92650. The bone's bind translation relative to its parent.
-// Original bug kept: the index check is (index >= 0 || index < num_bones), so only the instance is checked.
+// Original bug (fixed below): the index check was (index >= 0 || index < num_bones), so only the instance was checked.
 vector animlib_get_bone_rel_translation(int aim_handle, int entity_bone_index)
 {
     anim_instance_manager* aim = aim_from_handle(aim_handle);
-    if (aim == nullptr || (entity_bone_index < 0 && entity_bone_index >= aim->entity_bone_info->num_bones)) {
+    if (aim == nullptr || entity_bone_index < 0 || entity_bone_index >= aim->entity_bone_info->num_bones) { // Deviation (OpenRFG): either bound
         return ZERO_VECTOR;
     }
     return aim->rig->bones[aim->entity_bone_info->entity_to_rig_bone_mapping[entity_bone_index]].rel_bone_translation;

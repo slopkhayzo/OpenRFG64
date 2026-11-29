@@ -12,11 +12,21 @@
 #include "volition/rfg/code/objects/humans/human_combat_turret.h"
 #include "volition/rfg/code/objects/humans/npc.h"
 #include "volition/rfg/code/objects/object_type.h"
+#include "volition/rfg/code/multi/multi_core/include/multi.h"
+#include "volition/rfg/code/spawn/ambient_spawn_manager.h" // OpenRFG: OPENRFG_NPC_POOL_SIZE
 #include "volition/vlib/code/math/vector3.h"
 #include "volition/vlib/code/memory/object_pool.h"
 
+#ifdef OPENRFG_X64
+// OpenRFG: rfg.exe's 400 requests and 600 records matched its 100 NPC pool. With x64's larger pool a full pool made
+// every new request fail silently (no LOS answer: NPCs were slow to notice and react). Scaled with the NPC pool.
+static const int OPENRFG_LOS_POOL_SCALE = (OPENRFG_NPC_POOL_SIZE + 99) / 100;
+static object_pool<los_request, 400 * OPENRFG_LOS_POOL_SCALE, NUM_LOS_REQUEST_PRIORITIES> Los_request_pool(&los_request::init);
+static object_pool<los_record, 600 * OPENRFG_LOS_POOL_SCALE, 1> Los_record_pool;
+#else
 static object_pool<los_request, 400, NUM_LOS_REQUEST_PRIORITIES> Los_request_pool(&los_request::init);
 static object_pool<los_record, 600, 1> Los_record_pool;
+#endif
 
 static const int LOS_REQUEST_UPGRADE_MS = 2000; // a low priority request becomes high after this long
 static const int LOS_RECORD_CHECK_MS = 500;
@@ -303,6 +313,10 @@ static bool process_los_request(los_request* request)
         record = Los_record_pool.alloc(0);
         if (record == nullptr)
         {
+#ifdef OPENRFG_X64
+            void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+            openrfg_fail_log("los-record-full", "LOS record pool full (%d): no answer for 0x%X / 0x%X", Los_record_pool.get_capacity(), handle1, handle2);
+#endif
             return false;
         }
     }
@@ -357,10 +371,16 @@ static bool process_los_request(los_request* request)
 static void process_los_requests()
 {
     // An eighth of the queue, between 3 and 8 raycasts a frame.
+    // Deviation (OpenRFG): in single player up to 8 per 100 NPCs of the pool (24 at 300), so a crowd still gets answers.
+#ifdef OPENRFG_X64
+    const int max_per_frame = Multiplayer ? LOS_MAX_REQUESTS_PER_FRAME : LOS_MAX_REQUESTS_PER_FRAME * OPENRFG_LOS_POOL_SCALE;
+#else
+    const int max_per_frame = LOS_MAX_REQUESTS_PER_FRAME;
+#endif
     int remaining = (Los_request_pool.get_capacity() - Los_request_pool.get_free()) >> 3;
-    if (remaining > LOS_MAX_REQUESTS_PER_FRAME)
+    if (remaining > max_per_frame)
     {
-        remaining = LOS_MAX_REQUESTS_PER_FRAME;
+        remaining = max_per_frame;
     }
     else if (remaining < LOS_MIN_REQUESTS_PER_FRAME)
     {
@@ -432,6 +452,10 @@ bool los_queue_add_request(const human* hp1, const human* hp2, los_request_prior
         request = Los_request_pool.alloc(priority);
         if (request == nullptr)
         {
+#ifdef OPENRFG_X64
+            void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+            openrfg_fail_log("los-request-full", "LOS request pool full (%d): request dropped", Los_request_pool.get_capacity());
+#endif
             return false;
         }
         if (human2_uid < human1_uid)

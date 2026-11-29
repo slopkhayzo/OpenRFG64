@@ -1397,8 +1397,9 @@ static bool vehicle_parse_vehicle(vehicle_info* v_info, xml_element* root, bool 
         v_info->display_name = Vehicle_info_string_pool.add_unique(text);
         char group_name[128];
         xml_table_get_req_string(group_name, 0x80, root, "Group");
-        // Original bug kept: an unknown group gives index -1, read in front of the array.
-        v_group = Vehicle_group_info + vehicle_group_get_id(group_name);
+        // Original bug (fixed below): an unknown group gave index -1, read in front of the array.
+        const int group_id = vehicle_group_get_id(group_name);
+        v_group = Vehicle_group_info + (group_id < 0 ? 0 : group_id); // Deviation (OpenRFG): the first group rather than the one before it
         v_info->default_team = human_team_from_name(xml_table_get_req_string_ref(root, "Default_Team"));
         v_info->m_max_hitpoints = v_group->m_max_hitpoints;
     }
@@ -1415,9 +1416,9 @@ static bool vehicle_parse_vehicle(vehicle_info* v_info, xml_element* root, bool 
         if (fraction - 0.0f < 0.0f) {
             fraction = 0.0f;
         }
-        // Original bug kept: the fraction is clamped to 100, not 1 (after the division by 100 it cannot reach it).
-        if (0.0f <= fraction - 100.0f) {
-            fraction = 100.0f;
+        // Original bug (fixed below): the fraction was clamped to 100, not 1.
+        if (0.0f <= fraction - 1.0f) { // Deviation (OpenRFG): at most the whole
+            fraction = 1.0f;
         }
         v_info->m_abandon_hitpoints = (int)((float)v_info->m_max_hitpoints * fraction);
         v_info->chassis_mass = v_group->chassis_mass;

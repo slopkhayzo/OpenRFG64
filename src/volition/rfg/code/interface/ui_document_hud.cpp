@@ -620,9 +620,9 @@ static void setup_text_names(object_pool<message_info, N, 1>& pool, const char* 
     for (int i = 0; i < (int)pool.get_capacity(); i++)
     {
         message_info* message = pool.get_entry(i);
-        // Original bug kept: the group and the text are not checked.
-        message->m_obj_handle = group->get_handle();
-        message->m_text_obj_handle = text->get_handle();
+        // Original bug (fixed below): the group and the text were not checked.
+        message->m_obj_handle = group != nullptr ? group->get_handle() : 0; // Deviation (OpenRFG): 0 without one
+        message->m_text_obj_handle = text != nullptr ? text->get_handle() : 0;
         if (in == nullptr)
         {
             message->m_fadein_handle = 0;
@@ -658,8 +658,8 @@ static void setup_text_names(object_pool<message_info, N, 1>& pool, const char* 
         if (out2 == nullptr)
         {
             message->m_fadeout2_handle = 0;
-            // Original bug kept: clears the first fade out's time, not the second's.
-            message->m_fadeout_time = 0.0f;
+            // Original bug (fixed below): cleared the first fade out's time, not the second's.
+            message->m_fadeout2_time = 0.0f; // Deviation (OpenRFG): the second's
         }
         else
         {
@@ -1303,8 +1303,10 @@ void ui_process_secondary_messages(float dtime)
         if (!message->m_use_secondary_anim)
         {
             vint_object_base* text = vint_object_base::find_object("usage_text_minor1", Ui_message_set.m_msg_doc);
-            // Original bug kept: the text is not checked.
-            vint_object_set_property(text->get_handle(), "alpha", vint_variant(1.0f));
+            // Original bug (fixed below): the text was not checked.
+            if (text != nullptr) {
+                vint_object_set_property(text->get_handle(), "alpha", vint_variant(1.0f));
+            }
         }
     }
     else
@@ -1369,18 +1371,20 @@ void ui_process_user_messages(float dtime)
                 {
                     text->set_text_tag(vint_variant((const char*)encoded), 0);
                 }
-                // Original bug kept: the text is used below without a check.
-                vint_variant size;
-                text->get_property_value("screen_size", size, 0);
-                const float width = size.get_type() == VINT_PROP_TYPE_VECTOR2F ? ((vector2)size).x : 0.0f;
-                // Magic number: wider than 624 pixels shrinks horizontally to fit.
-                float scale_x = User_message_base_scale;
-                if (width > 624.0f)
-                {
-                    scale_x = (User_message_base_scale * 624.0f) / width;
+                // Original bug (fixed below): the text was used below without a check.
+                if (text != nullptr) { // Deviation (OpenRFG): null check
+                    vint_variant size;
+                    text->get_property_value("screen_size", size, 0);
+                    const float width = size.get_type() == VINT_PROP_TYPE_VECTOR2F ? ((vector2)size).x : 0.0f;
+                    // Magic number: wider than 624 pixels shrinks horizontally to fit.
+                    float scale_x = User_message_base_scale;
+                    if (width > 624.0f)
+                    {
+                        scale_x = (User_message_base_scale * 624.0f) / width;
+                    }
+                    text->set_text_scale(vint_variant(vector2(scale_x, User_message_base_scale)), 0);
+                    text->set_line_frame_enable(vint_variant(message->m_outlined), 0);
                 }
-                text->set_text_scale(vint_variant(vector2(scale_x, User_message_base_scale)), 0);
-                text->set_line_frame_enable(vint_variant(message->m_outlined), 0);
             }
             if (group != nullptr)
             {
@@ -1725,8 +1729,8 @@ static void hud_ui_cancel_radio_message_sounds(radio_message_info* rmi)
     {
         audiolib_play_stop(rmi->m_intro_sound_play_id);
         audiolib_play_stop(rmi->m_msg_sound_play_id);
-        // Original bug kept: the outro is unpaused, not stopped, so it plays after a cancel.
-        audiolib_play_set_pause(rmi->m_outro_sound_play_id, false);
+        // Original bug (fixed below): the outro was unpaused, not stopped, so it played after a cancel.
+        audiolib_play_stop(rmi->m_outro_sound_play_id); // Deviation (OpenRFG): stop it with the others
     }
 }
 
@@ -2030,8 +2034,9 @@ static void hud_ui_process_radio_messages(float dtime)
                     }
                     else if (rmi->m_display_name != nullptr)
                     {
-                        // Original bug kept: no check against the 192 bytes of name.
-                        memcpy(name, rmi->m_display_name, strlen(rmi->m_display_name));
+                        // Original bug (fixed below): no check against the 192 bytes of name.
+                        const size_t name_len = strlen(rmi->m_display_name);
+                        memcpy(name, rmi->m_display_name, name_len < sizeof(name) - 1 ? name_len : sizeof(name) - 1); // Deviation (OpenRFG): bounded
                     }
                     rmi->m_char_uncover_time = rmi->m_char_uncover_time - dtime;
                     if (rmi->m_char_uncover_time <= 0.0f)
@@ -2535,14 +2540,14 @@ hud_message_handle ui_add_secondary_message(const wchar_t* text, float display_t
         message->m_display_time = 3.0f;
     }
     message->m_use_secondary_anim = use_secondary_anim;
-    // Original bug kept: the secondary animation adds the first animation's times and the other way round.
+    // Original bug (fixed below): the secondary animation added the first animation's times and the other way round.
     if (use_secondary_anim)
     {
-        message->m_display_time = message->m_fadeout_time + message->m_fadein_time + 0.5f + message->m_display_time;
+        message->m_display_time = message->m_fadeout2_time + message->m_fadein2_time + 0.5f + message->m_display_time; // Deviation (OpenRFG): its own times
     }
     else
     {
-        message->m_display_time = message->m_fadeout2_time + message->m_fadein2_time + 0.5f + message->m_display_time;
+        message->m_display_time = message->m_fadeout_time + message->m_fadein_time + 0.5f + message->m_display_time;
     }
     message->m_dirty = true;
     wcsncpy(message->m_text, text, 0x200);
@@ -2571,8 +2576,8 @@ hud_message_handle ui_add_user_message(const wchar_t* text, hud_user_message_typ
     message->m_running_time = 0.0f;
     message->m_outlined = outlined;
     message->m_dirty = true;
-    // Original bug kept: the text is the format string.
-    _snprintf_safe(message->m_text, 0x200, text);
+    // Original bug (fixed below): the text was the format string.
+    _snprintf_safe(message->m_text, 0x200, "%s", text); // Deviation (OpenRFG): through "%s"
     message->m_width = (int)((float)ui_get_usage_character_width(text, Ui_message_set.m_user_font) * message->m_obj_scale.x);
     message->m_height = (int)((float)ui_get_usage_character_height(text, Ui_message_set.m_user_font) * message->m_obj_scale.y * 1.35f);
     message->m_handle = next_message_handle();
@@ -2735,8 +2740,8 @@ hud_message_handle ui_change_user_message(hud_message_handle handle, const wchar
     {
         message->m_running_time = 0.0f;
         message->m_dirty = true;
-        // Original bug kept: the text is the format string.
-        _snprintf_safe(message->m_text, 0x200, text);
+        // Original bug (fixed below): the text was the format string.
+        _snprintf_safe(message->m_text, 0x200, "%s", text); // Deviation (OpenRFG): through "%s"
         message->m_width = (int)((float)ui_get_usage_character_width(text, Ui_message_set.m_user_font) * message->m_obj_scale.x);
         message->m_height = (int)((float)font_get_render_height(Ui_message_set.m_user_font) * message->m_obj_scale.y);
         result = message->m_handle;

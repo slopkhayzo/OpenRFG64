@@ -742,8 +742,8 @@ void ui_view_dlc_process_row_data()
         }
         return;
     }
-    // Original bug, kept: with no group this calls through a null pointer, as the test above lets it.
-    for (unsigned int i = 0; i < group->get_num_data_items(); i++)
+    // Original bug (fixed below): with no group this called through a null pointer, as the test above lets it.
+    for (unsigned int i = 0; group != nullptr && i < group->get_num_data_items(); i++) // Deviation (OpenRFG): null check
     {
         vint_data_item* item = vint_data_item::find(Data_row_handles_uidlc[i]);
         if (item == nullptr)

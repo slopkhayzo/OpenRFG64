@@ -215,6 +215,12 @@ private:
 // OpenRFG: an NPC count limit of rfg.exe's (75, 90) scaled with the ambient spawn multiplier, for limits outside this
 // file that must keep their place against the ambient ones (object_squad's squad spawn limit).
 int amb_spawn_npc_threshold(int base);
+// OpenRFG (single player only): whether np counts as vp's driver (the seat it holds, the most recent driver, or driving).
+bool openrfg_is_vehicle_driver(const vehicle* vp, const npc* np);
+// OpenRFG (single player only): true when despawning `leaving` (and, with without_ambient_passengers, every ambient NPC
+// in vp that is not its driver) leaves an ambient vehicle the player is not using with no live occupant, so that the
+// vehicle should despawn with them. Always false in multiplayer.
+bool openrfg_despawn_empties_vehicle(const vehicle* vp, const npc* leaving, bool without_ambient_passengers);
 automobile* find_farthest_offscreen_auto(); // 0x00B4D950 (:2836)
 void do_frame_despawn_auto_aggressive(); // 0x00B4DDE0 (:3047)
 void amb_spawn_system_init(); // 0x00B42CE0 (:4901)

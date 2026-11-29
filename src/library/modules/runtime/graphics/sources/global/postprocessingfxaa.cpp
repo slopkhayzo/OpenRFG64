@@ -52,10 +52,9 @@ namespace keen
 
         SamplerParameters samplerParameters;
         memset(&samplerParameters, 0, sizeof(samplerParameters));
-        // Original bug kept: the sampler parameters reuse the rasterizer parameters' stack slot and the memset starts
-        // 4 bytes in, so mipLodBias keeps the bits of cullMode (2, a denormal float, effectively 0).
-        const uint32 staleCullModeBits = (uint32)CullMode_Back;
-        memcpy(&samplerParameters.mipLodBias, &staleCullModeBits, sizeof(staleCullModeBits));
+        // Original bug (fixed below): the sampler parameters reused the rasterizer parameters' stack slot and the memset
+        // started 4 bytes in, so mipLodBias kept the bits of cullMode (2, a denormal float, effectively 0).
+        samplerParameters.mipLodBias = 0.0f; // Deviation (OpenRFG): a plain zero
         samplerParameters.minLod = 0.0f;
         // Magic number: max LOD 1000.
         samplerParameters.maxLod = 1000.0f;

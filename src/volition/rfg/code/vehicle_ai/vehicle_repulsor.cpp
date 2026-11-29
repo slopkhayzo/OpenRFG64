@@ -22,6 +22,7 @@
 #include "volition/rfg/code/gameplay/gameflow/gfm_orders_manager.h"
 #include "volition/rfg/code/havok/havok.h"
 #include "volition/rfg/code/level/world.h"
+#include "volition/rfg/code/multi/multi_core/include/multi.h"
 #include "volition/rfg/code/objects/humans/human.h"
 #include "volition/rfg/code/objects/humans/human_teams.h"
 #include "volition/rfg/code/objects/humans/npc.h"
@@ -114,11 +115,11 @@ static void get_repulsor_collector_bbox(const vehicle* vp, vector& bmin, vector&
         vp->get_local_bbox(local_min, local_max);
         if (vp->get_sub_type() == 5)
         {
-            // A flyer with no body. Original bug: local_max.x negates the caller's unset bmin.x (0x00BC7672), it was
-            // meant to be 3.95. Harmless, as only y and z of these are read below.
+            // A flyer with no body. Original bug (fixed below): local_max.x negated the caller's unset bmin.x
+            // (0x00BC7672), it was meant to be 3.95. Only y and z of these are read below.
             local_min.x = -3.95f;
             local_min.z = -9.105f;
-            local_max.x = -bmin.x;
+            local_max.x = 3.95f; // Deviation (OpenRFG): the intended value
             local_max.z = 3.105f;
         }
     }
@@ -256,11 +257,92 @@ static bool vehicle_ambient_wait_creates_deadlock(const vehicle* vp, unsigned in
     return true;
 }
 
+// OpenRFG (single player): a driver that has waited 6 s on the same pedestrian (not the player) stops waiting for that
+// pedestrian for 4 s and steers around it. With x64's crowds a pedestrian standing in the road held the first car, and
+// every car behind it queued (each waits on the stopped car ahead). Vehicles ahead are still always waited for.
+static bool openrfg_wait_patience_exhausted(const vehicle* vp, unsigned int wait_obj_handle)
+{
+    if (Multiplayer || wait_obj_handle == 0xFFFFFFFF)
+    {
+        return false;
+    }
+    const object* wait_obj = World.object_from_handle(wait_obj_handle);
+    if (wait_obj == nullptr || wait_obj->get_obj_type() != OT_HUMAN || object_is_player(wait_obj))
+    {
+        return false;
+    }
+    static const int PATIENCE_MS = 6000;
+    static const int IGNORE_MS = 4000;
+    static const int GAP_MS = 2500; // longer than the 1 s wait plus its re-check: a new wait starts over
+    static const int NUM_SLOTS = 256;
+    static const int MAX_PROBES = 16;
+    struct patience_slot
+    {
+        unsigned int handle;
+        unsigned int wait_obj;
+        timestamp first_wait;
+        timestamp last_wait;
+        timestamp ignore_until;
+    };
+    static patience_slot Slots[NUM_SLOTS];
+    const unsigned int handle = vp->get_handle();
+    patience_slot* slot = nullptr;
+    patience_slot* free_slot = nullptr;
+    const unsigned int start = (handle ^ (handle >> 8)) % NUM_SLOTS;
+    for (int i = 0; i < MAX_PROBES; i++)
+    {
+        patience_slot* s = &Slots[(start + i) % NUM_SLOTS];
+        if (s->handle == handle && s->last_wait.valid())
+        {
+            slot = s;
+            break;
+        }
+        if (free_slot == nullptr && (!s->last_wait.valid() || s->last_wait.time_since() > IGNORE_MS + GAP_MS))
+        {
+            free_slot = s;
+        }
+    }
+    if (slot == nullptr)
+    {
+        if (free_slot == nullptr)
+        {
+            return false;
+        }
+        slot = free_slot;
+        slot->handle = handle;
+        slot->wait_obj = 0xFFFFFFFF;
+        slot->ignore_until.invalidate();
+    }
+    if (slot->ignore_until.valid() && !slot->ignore_until.elapsed() && slot->wait_obj == wait_obj_handle)
+    {
+        slot->last_wait.set(0);
+        return true;
+    }
+    if (slot->wait_obj != wait_obj_handle || !slot->last_wait.valid() || slot->last_wait.time_since() > GAP_MS || !slot->first_wait.valid())
+    {
+        slot->wait_obj = wait_obj_handle;
+        slot->first_wait.set(0);
+        slot->ignore_until.invalidate();
+    }
+    slot->last_wait.set(0);
+    if (slot->first_wait.time_since() >= PATIENCE_MS)
+    {
+        slot->ignore_until.set(IGNORE_MS);
+        slot->first_wait.invalidate();
+        return true;
+    }
+    return false;
+}
+
 // 0x00BCAA10 (:363): LTCG, vp in EDI.
 static void vehicle_set_ambient_wait_timer(vehicle* vp, int delay_ms, unsigned int wait_obj_handle)
 {
     npc* np = static_cast<npc*>(vehicle_passenger_in_seat(vp, VSI_DRIVER));
     if (np == nullptr || np->get_sub_type() != 2 || vrail_is_driver(np) || activity_cc_is_courier(np))
+    {
+        return;
+    }
+    if (openrfg_wait_patience_exhausted(vp, wait_obj_handle)) // Deviation (OpenRFG): see above
     {
         return;
     }
@@ -805,8 +887,8 @@ static bool maybe_ignore_vehicle(vehicle* vp, vehicle* other, const repulsor_ori
                 const bool already = other->vai.vai_flags.pull_off != 0;
                 other->vai.vai_flags.pull_off = 1;
                 other->vai.pull_off_timer.set(5000);
-                // Original bug: other_driver is read with no null check (0x00BCB560).
-                if (other_driver->get_sub_type() == 2 && !already)
+                // Original bug (fixed below): other_driver was read with no null check (0x00BCB560).
+                if (other_driver != NULL && other_driver->get_sub_type() == 2 && !already) // Deviation (OpenRFG): null check
                 {
                     static_cast<npc*>(other_driver)->get_ai()->planner.request_replan();
                 }

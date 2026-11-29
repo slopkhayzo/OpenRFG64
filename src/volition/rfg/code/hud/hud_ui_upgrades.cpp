@@ -403,9 +403,10 @@ void hud_ui_upgrades_create_header_data()
     vint_data_item* item = vint_data_item::create_new("HeaderData");
     if (item != nullptr)
     {
-        // Original bug, kept: process_header sets an eleventh element, a bool, past this template.
-        static const vint_variant_type types[10] = {VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_UINT, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_UINT, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_FLOAT};
-        item->set_template(types, 10);
+        // Original bug (fixed below): process_header set an eleventh element, a bool, past this template.
+        // Deviation (OpenRFG): the template has the eleventh element.
+        static const vint_variant_type types[11] = {VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_UINT, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_UINT, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_STRING, VINT_PROP_TYPE_FLOAT, VINT_PROP_TYPE_BOOL};
+        item->set_template(types, 11);
         Data_header_handle_upgrades = (int)item->get_handle();
         ui_add_data_item(Doc_handle_upgrades, Data_header_handle_upgrades);
     }
@@ -537,15 +538,16 @@ void hud_ui_upgrades_process_buttons()
                 even = false;
             }
         }
-        // Original bug, kept: rows past the list read past its end (the array's capacity holds them unless it is full).
+        // Original bug (fixed below): rows past the list read past its end (the array's capacity holds them unless it is full).
+        const int row = index < Upgrades_list.capacity() ? index : 0; // Deviation (OpenRFG): within the array (the row is hidden)
         item->set_element(0, vint_variant(i + 1));
         item->set_element(1, vint_variant(visible));
-        item->set_element(2, vint_variant(Upgrades_list.elements()[index].locked));
-        item->set_element(3, vint_variant(Upgrades_list.elements()[index].available));
+        item->set_element(2, vint_variant(Upgrades_list.elements()[row].locked));
+        item->set_element(3, vint_variant(Upgrades_list.elements()[row].available));
         item->set_element(4, vint_variant(highlighted));
         item->set_element(5, vint_variant(even));
-        item->set_element(6, vint_variant(Upgrades_list.elements()[index].name_crc));
-        item->set_element(7, vint_variant(Upgrades_list.elements()[index].is_new));
+        item->set_element(6, vint_variant(Upgrades_list.elements()[row].name_crc));
+        item->set_element(7, vint_variant(Upgrades_list.elements()[row].is_new));
         item->set_element(8, vint_variant(Upgrades_list.elements()[selected_index].is_new));
     }
 }

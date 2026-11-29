@@ -26,6 +26,10 @@ enum InstanceKind : uint32_t {
     kKindCompoundPiece = 3,  // one sub-instance of an rl_compound_mesh_instance (Geo-Mod buildings)
     kKindOther = 4,
     kKindTerrain = 5,        // rl_height_mesh_instance
+    // OpenRFG64: rl_skirt_mesh_instance, a stitch piece's generated skirt: the ground filling the terrain's holes beside
+    // the roads and stitch pieces. Only the reflection rays meet it (the core's tlas.cpp mask 0x08): standing out of the
+    // slopes, it cast thin lines of shadow, but without it the mirrors looked through the holes to the sky.
+    kKindSkirt = 6,
 };
 
 struct Instance {
@@ -167,13 +171,20 @@ struct SlotHeader {
     uint32_t pad6;
     Emitter emitters[kMaxEmitters];
     // OpenRFG64: each emitter's texture for its light's colour, the core's texture id + 1 (0: none): a glowing mesh's
-    // diffuse map (a screen's picture), whose average colour tints its light (gi_trace.hlsl emitter_light)
+    // diffuse map (a screen's picture), whose average colour tints its light (gi_trace.hlsl emitter_light). Bit 31: its
+    // hue alone, at the light's own luminance (a corona: its colour white, its texture what makes it blue)
     uint32_t emitter_texture[kMaxEmitters];
     // The particles that give light, drawn in the frame before (mirror/screen_quads.h).
     uint32_t screen_quad_count;
     uint32_t screen_quads_dropped;  // more than kMaxScreenQuads: the last left out
     uint32_t pad7[2];
     ScreenQuad screen_quads[kMaxScreenQuads];
+    // OpenRFG64: the sky dome's ten colours as the game draws it this frame (game_time_of_day_get_skybox_tod_colors:
+    // west rows 0-4 from the horizon up, east rows 5-9; rtcore's sky_resolve.hlsl lays them over the sky as rfg-skybox
+    // does), sky_valid 1 when read (0: the core learns the sky from the screen alone).
+    float sky_colors[10][4];
+    uint32_t sky_valid;
+    uint32_t pad8[3];
 };
 
 // A slot: the header, then max_instances Instance records, max_skins Skin records and max_bones Bone matrices.

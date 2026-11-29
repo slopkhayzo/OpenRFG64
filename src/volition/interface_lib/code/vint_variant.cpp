@@ -94,12 +94,12 @@ vint_variant::vint_variant(unsigned int _v)
 // 0x0045B2C0 (.h:156)
 vint_variant::vint_variant(color _v)
 {
-    // Original bug kept: the channels are not divided by 255 (operator=(color) does divide), so a colour constructed
-    // from a color holds 0..255 components.
+    // Original bug (fixed below): the channels were not divided by 255 (operator=(color) does divide), so a colour
+    // constructed from a color held 0..255 components.
     type = VINT_PROP_TYPE_COLOR;
-    value_color.r = (float)_v.red;
-    value_color.g = (float)_v.green;
-    value_color.b = (float)_v.blue;
+    value_color.r = (float)_v.red / 255.0f; // Deviation (OpenRFG): 0..1, as operator=(color)
+    value_color.g = (float)_v.green / 255.0f;
+    value_color.b = (float)_v.blue / 255.0f;
     is_override_property = false;
 }
 

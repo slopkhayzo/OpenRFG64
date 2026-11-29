@@ -49,12 +49,12 @@ void load_objectives()
         xml_element* name = xml_find(entry, "Name");
         if (name == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         xml_element* description = xml_find(entry, "Description");
         if (description == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         create_objective(name->text, description->text, name->text, false);
     }
@@ -73,21 +73,21 @@ void load_objectives()
         xml_element* name = xml_find(entry, "Name");
         if (name == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         xml_element* description = xml_find(entry, "Description");
         if (description == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         xml_element* display_name = xml_find(entry, "Display_Name");
         if (display_name == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         create_objective(name->text, description->text, display_name->text, true);
     }
-    // Original bug, kept: every early return above leaves the pool's mark unrestored.
+    // Original bug (fixed above): every early return in the loop left the pool's mark unrestored.
     Common_mempool.restore_to_mark(mark);
 }
 
@@ -113,21 +113,21 @@ void init_dlc_objectives(int dlc_id)
         xml_element* name = xml_find(entry, "Name");
         if (name == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         xml_element* description = xml_find(entry, "Description");
         if (description == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         xml_element* display_name = xml_find(entry, "Display_Name");
         if (display_name == nullptr)
         {
-            return;
+            break; // Deviation (OpenRFG): leave the loop so the mark below is restored.
         }
         create_objective(name->text, description->text, display_name->text, true);
     }
-    // Original bug, kept: the early returns above leave the pool's mark unrestored.
+    // Original bug (fixed above): the early returns in the loop left the pool's mark unrestored.
     Common_mempool.restore_to_mark(mark);
 }
 
@@ -171,8 +171,8 @@ void create_objective(const char* name, const char* description, const char* dis
     {
         return;
     }
-    // Original bug, kept: a description of 128 to 255 characters passes the test above and overruns this buffer.
-    char clean_description[128];
+    // Original bug (fixed below): a description of 128 to 255 characters passed the test above and overran this buffer.
+    char clean_description[256]; // Deviation (OpenRFG): as large as the description the test allows
     int length = 0;
     const int description_length = (int)strlen(description);
     for (int i = 0; i < description_length; i++)

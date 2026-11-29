@@ -21,7 +21,8 @@ if(MSVC)
     get_target_property(openrfg_zlib_options openrfg_zlib COMPILE_OPTIONS)
     list(REMOVE_ITEM openrfg_zlib_options /W4)
     set_target_properties(openrfg_zlib PROPERTIES COMPILE_OPTIONS "${openrfg_zlib_options}")
-    target_compile_options(openrfg_zlib PRIVATE /w)
+    # OpenRFG64: full inlining here (game code stays /Ob1 for the plugins' call-site checks; none look inside zlib).
+    target_compile_options(openrfg_zlib PRIVATE /w $<$<CONFIG:RelWithDebInfo>:/Ob2>)
 endif()
 
 # libdeflate 1.23 (unmodified sources, see libdeflate/README.openrfg). Decompression only. Used for the fast
@@ -40,5 +41,5 @@ if(MSVC)
         list(REMOVE_ITEM openrfg_ld_options /W4)
         set_target_properties(openrfg_libdeflate PROPERTIES COMPILE_OPTIONS "${openrfg_ld_options}")
     endif()
-    target_compile_options(openrfg_libdeflate PRIVATE /w)
+    target_compile_options(openrfg_libdeflate PRIVATE /w $<$<CONFIG:RelWithDebInfo>:/Ob2>)
 endif()

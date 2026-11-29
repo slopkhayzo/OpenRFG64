@@ -159,6 +159,6 @@ extern vint_object_base* Process_stack[256]; // 0x01A3D778
 
 bool vint_object_set_property(unsigned int _obj_handle, unsigned int _prop_name_crc, const vint_variant& _value); // 0x0047E490 (:1342)
 bool vint_object_set_property(unsigned int _obj_handle, const char* _prop_name, const vint_variant& _value); // 0x0047E4E0 (:1357)
-bool vint_object_get_property(unsigned int _obj_handle, unsigned int _prop_name_crc, vint_variant _value); // 0x004793C0 (:1366)
-bool vint_object_get_property(unsigned int _obj_handle, const char* _prop_name, vint_variant _value); // 0x00479400 (:1381)
+bool vint_object_get_property(unsigned int _obj_handle, unsigned int _prop_name_crc, vint_variant& _value); // 0x004793C0 (:1366)
+bool vint_object_get_property(unsigned int _obj_handle, const char* _prop_name, vint_variant& _value); // 0x00479400 (:1381)
 vint_object_base* vint_object_find(unsigned int _obj_handle); // 0x004608E0 (:1390)

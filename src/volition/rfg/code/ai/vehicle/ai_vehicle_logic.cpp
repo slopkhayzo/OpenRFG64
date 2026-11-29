@@ -46,6 +46,7 @@
 #include "volition/vlib/code/math/ix.h"
 #include "volition/vlib/code/math/rand.h"
 #include "volition/vlib/code/vlib_core/vlib_assert.h"
+#include "volition/rfg/code/multi/multi_core/include/multi.h"
 
 #include <math.h>
 
@@ -1230,6 +1231,22 @@ void ai_vehicle_override_speed(vehicle* vp, float speed)
     }
 }
 
+// OpenRFG (single player): fleeing drivers had no speed cap (pathfind state: up to 1000 m/s, braking only for bends)
+// and do not wait for obstacles, so they floored it into cars, walls and terrain. They keep a cap above the 9 m/s of
+// normal ambient traffic; an existing cap below both panic caps (a stop for the player, 0) is kept.
+void openrfg_ai_vehicle_cap_panic_speed(vehicle* vp, float cap)
+{
+    if (Multiplayer || vp == nullptr || vp->vai.vai_flags.m_jumping)
+    {
+        return;
+    }
+    if (vp->vai.vai_flags.m_override_speed && vp->vai.override_speed < OPENRFG_PANIC_SPEED_OFFROAD)
+    {
+        return;
+    }
+    vehicle_ai_set_speed_override(&vp->vai, cap);
+}
+
 // 0x005F42A0 (:1691)
 void ai_vehicle_stop(vehicle* vp)
 {
@@ -1584,6 +1601,14 @@ ai_results ai_vehicle_travel_to_a_point_do_frame(npc* np, vehicle* vp, const vec
     }
     if (vehicle_ai_process_stuck(vp, true))
     {
+        return AI_RESULT_IN_PROGRESS;
+    }
+    // OpenRFG (single player only): backed up after being stuck, so the path is found again from here instead of
+    // driving the old one back into what stopped it. The next frame pathfinds (route empty, above).
+    if (!flying && openrfg_vehicle_ai_take_unstuck_repath(vp))
+    {
+        vehicle_ai_free_all_paths(vai);
+        vehicle_ai_flush_route(vai->route_info);
         return AI_RESULT_IN_PROGRESS;
     }
     vehicle_navmesh_common_follow_path(vp);

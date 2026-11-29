@@ -37,11 +37,65 @@
 #endif
 #include <windows.h>
 #include "libdeflate.h"
+#include <malloc.h>
+#include <condition_variable>
+#include <mutex>
+#include <new>
+#include <thread>
+#include <vector>
 #endif
+#include <atomic>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 keen::FileSystem* g_pFileSystem; // 0x01CDBA14
+
+// OpenRFG64 load timing, on stream2's LOADTIME line: the compressed reads split into disk reads and inflating, for
+// the libdeflate path (entries of 4 KB and up) and the original zlib path. Counters only.
+namespace {
+std::atomic<uint64_t> Kcf_fast_calls{0}, Kcf_fast_read_us{0}, Kcf_fast_inflate_us{0}, Kcf_fast_in{0}, Kcf_fast_scatter_us{0},
+    Kcf_fast_fallbacks{0}, Kcf_pipe_jobs{0}, Kcf_pipe_wait_us{0};
+std::atomic<uint64_t> Kcf_slow_calls{0}, Kcf_slow_read_us{0}, Kcf_slow_inflate_us{0}, Kcf_slow_in{0}, Kcf_slow_out{0};
+void kcf_count_slow(long read_us, long inflate_us, unsigned int in, unsigned int out)
+{
+    ++Kcf_slow_calls;
+    Kcf_slow_read_us += (uint64_t)read_us;
+    Kcf_slow_inflate_us += (uint64_t)inflate_us;
+    Kcf_slow_in += in;
+    Kcf_slow_out += out;
+}
+}  // namespace
+
+void openrfg_cfile_io_reset()
+{
+    Kcf_fast_calls = 0;
+    Kcf_fast_read_us = 0;
+    Kcf_fast_inflate_us = 0;
+    Kcf_fast_in = 0;
+    Kcf_fast_scatter_us = 0;
+    Kcf_fast_fallbacks = 0;
+    Kcf_pipe_jobs = 0;
+    Kcf_pipe_wait_us = 0;
+    Kcf_slow_calls = 0;
+    Kcf_slow_read_us = 0;
+    Kcf_slow_inflate_us = 0;
+    Kcf_slow_in = 0;
+    Kcf_slow_out = 0;
+}
+
+void openrfg_cfile_io_report(char* text, size_t size)
+{
+    snprintf(text, size, "; of those, libdeflate path %llu entries (%.1f MB in): disk reads %.0f ms, inflating %.0f ms "
+                         "(copying to the chain's buffers %.0f ms, %llu redone with zlib; %llu inflated on a worker while the next request "
+                         "read, device thread waited %.0f ms for them); "
+                         "zlib path %llu entries (%.1f MB in, %.1f MB out): disk reads %.0f ms, inflating %.0f ms",
+             (unsigned long long)Kcf_fast_calls.load(), Kcf_fast_in.load() / 1048576.0, Kcf_fast_read_us.load() / 1000.0,
+             Kcf_fast_inflate_us.load() / 1000.0, Kcf_fast_scatter_us.load() / 1000.0,
+             (unsigned long long)Kcf_fast_fallbacks.load(), (unsigned long long)Kcf_pipe_jobs.load(), Kcf_pipe_wait_us.load() / 1000.0,
+             (unsigned long long)Kcf_slow_calls.load(), Kcf_slow_in.load() / 1048576.0,
+             Kcf_slow_out.load() / 1048576.0, Kcf_slow_read_us.load() / 1000.0, Kcf_slow_inflate_us.load() / 1000.0);
+}
 
 // DBGSTRD: times a call and adds the microseconds to acc.
 #define KCF_TIMED(acc, expr)                                                                                          \
@@ -159,13 +213,232 @@ static unsigned char* keen_fast_buf_get(keen_fast_buf& b, SIZE_T size)
     return b.ptr;
 }
 
+// Inflates one buffered entry with libdeflate into dest_buf[0] (direct) or temp, then copies temp out to the chain's
+// destinations. comp needs 2 spare bytes after the data. False when libdeflate refuses the stream (or it does not fit).
+static bool kcf_inflate(libdeflate_decompressor* ld, unsigned char* comp, unsigned int total_compressed, unsigned char* const* dest_buf, const unsigned int* num_bytes_to_read, unsigned int chain_count, uint64_t out_total, bool direct, unsigned char* temp, size_t& actual_out)
+{
+    actual_out = 0;
+    if (ld == nullptr || (!direct && temp == nullptr))
+    {
+        return false;
+    }
+    // The streams end with a sync flush (00 00 FF FF) and no final block or checksum, which libdeflate rejects. After a
+    // sync flush the data is byte aligned, so an empty final block (03 00) is appended and the raw deflate data after
+    // the 2 byte zlib header is inflated.
+    if ((comp[0] & 0x0F) != 8 || (comp[1] & 0x20) != 0)
+    {
+        return false;
+    }
+    comp[total_compressed] = 0x03;
+    comp[total_compressed + 1] = 0x00;
+    unsigned char* out = direct ? dest_buf[0] : temp;
+    const size_t out_avail = direct ? (size_t)num_bytes_to_read[0] : (size_t)out_total;
+    const int rc_raw = (int)libdeflate_deflate_decompress(ld, comp + 2, (size_t)total_compressed - 2 + 2, out, out_avail, &actual_out);
+    if (rc_raw != LIBDEFLATE_SUCCESS)
+    {
+        if (Game_trace_file != nullptr)
+        {
+            GAME_TRACE("strf", "libdeflate failed raw_rc=%d in=%u out_expected=%llu hdr=%02x%02x tail=%02x%02x%02x%02x", rc_raw, total_compressed, (unsigned long long)out_total, comp[0], comp[1], comp[total_compressed - 4], comp[total_compressed - 3], comp[total_compressed - 2], comp[total_compressed - 1]);
+        }
+        return false;
+    }
+    if (!direct)
+    {
+        const auto t_scatter = std::chrono::steady_clock::now();
+        size_t off = 0;
+        for (unsigned int i = 0; i < chain_count && off < actual_out; ++i)
+        {
+            size_t n = num_bytes_to_read[i];
+            if (n > actual_out - off)
+            {
+                n = actual_out - off;
+            }
+            if (dest_buf[i] != nullptr)
+            {
+                memcpy(dest_buf[i], temp + off, n);
+            }
+            off += n;
+        }
+        Kcf_fast_scatter_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t_scatter).count();
+    }
+    return true;
+}
+
+// libdeflate refused the stream (or the output did not fit): redo it with zlib from the buffered data. Runs on the
+// device thread only (it uses the temp page pool and the shared decompressors).
+static unsigned int kcf_zlib_fallback(unsigned char* comp, unsigned int total_compressed, unsigned char** dest_buf, unsigned int* num_bytes_to_read)
+{
+    ++Kcf_fast_fallbacks;
+    zlib_stream* decompressor = cf_alloc_decompressor();
+    if (decompressor == nullptr)
+    {
+        return 0;
+    }
+    virtual_mempool pool;
+    pool.init(Vlib_temp_page_pool, "cf_read_pool", 0xC0000, false, 0x1000);
+    unsigned char* inflate_buffer = (unsigned char*)pool.alloc(0x80000, 0);
+    unsigned int dest_buf_read_remaining = num_bytes_to_read[0];
+    unsigned char* dest_buf_pos = dest_buf[0];
+    unsigned int dest_buf_index = 0;
+    decompressor->decompress_init();
+    const unsigned int total_read = cf_decompress_chain(total_compressed, comp, decompressor, dest_buf, num_bytes_to_read, dest_buf_pos, dest_buf_index, dest_buf_read_remaining, inflate_buffer, 0x80000);
+    decompressor->decompress_finish();
+    cf_release_decompressor(decompressor);
+    return total_read;
+}
+
+// Read-while-inflate pipeline for the stream2 device threads (OpenRFG addition, keen_cf_defer_*). Between
+// keen_cf_defer_begin and keen_cf_defer_end the fast path below reads an entry and stages its inflate instead of
+// running it; stream2 then completes the previous request, starts the staged inflate on this device thread's own
+// worker and reads the next request while it runs. One job in flight per device thread. The comp buffers alternate,
+// so the next read never touches the in-flight job's input, and the worker only touches the job (never the cfile).
+struct kcf_job
+{
+    unsigned char* comp = nullptr;
+    unsigned char* temp = nullptr;
+    unsigned int total_compressed = 0;
+    uint64_t out_total = 0;
+    bool direct = false;
+    std::vector<unsigned char*> dest;
+    std::vector<unsigned int> sizes;
+    bool ok = false;
+    size_t actual_out = 0;
+};
+struct kcf_pipe
+{
+    keen_fast_buf comp[2];
+    int next_comp = 0;
+    keen_fast_buf temp;
+    libdeflate_decompressor* ld = nullptr;
+    bool staged = false;
+    bool in_flight = false;
+    kcf_job job_staged;
+    kcf_job job; // owned by the worker while in_flight
+    std::mutex m;
+    std::condition_variable cv;
+    bool go = false;
+    bool done = false;
+};
+static thread_local bool t_kcf_deferring = false;
+static thread_local kcf_pipe* t_kcf_pipe = nullptr;   // created on the first staged entry, kept for the thread's life
+static thread_local bool t_kcf_pipe_failed = false;
+
+static void kcf_worker(kcf_pipe* p)
+{
+    for (;;)
+    {
+        {
+            std::unique_lock<std::mutex> lock(p->m);
+            p->cv.wait(lock, [p] { return p->go; });
+            p->go = false;
+        }
+        const auto t0 = std::chrono::steady_clock::now();
+        kcf_job& j = p->job;
+        j.ok = kcf_inflate(p->ld, j.comp, j.total_compressed, j.dest.data(), j.sizes.data(), (unsigned int)j.dest.size(), j.out_total, j.direct, j.temp, j.actual_out);
+        Kcf_fast_inflate_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+        {
+            std::lock_guard<std::mutex> lock(p->m);
+            p->done = true;
+        }
+        p->cv.notify_all();
+    }
+}
+
+// The pipeline of this thread, created on first use; nullptr when it cannot be created (the fast path then inflates
+// in place, as without deferring).
+static kcf_pipe* kcf_pipe_get()
+{
+    if (t_kcf_pipe != nullptr || t_kcf_pipe_failed)
+    {
+        return t_kcf_pipe;
+    }
+    // Not new (std::nothrow): the game's replacement of it returns null by design (rfg.cpp, "What are you doing here?").
+    void* const mem = _aligned_malloc(sizeof(kcf_pipe), alignof(kcf_pipe) > 16 ? alignof(kcf_pipe) : 16);
+    kcf_pipe* const p = mem != nullptr ? new (mem) kcf_pipe() : nullptr;
+    if (p != nullptr)
+    {
+        p->ld = libdeflate_alloc_decompressor();
+    }
+    if (p == nullptr || p->ld == nullptr)
+    {
+        t_kcf_pipe_failed = true;
+        return nullptr;
+    }
+    try
+    {
+        std::thread(kcf_worker, p).detach();
+    }
+    catch (...)
+    {
+        t_kcf_pipe_failed = true;
+        return nullptr; // p is leaked on purpose (once, and only if thread creation fails)
+    }
+    t_kcf_pipe = p;
+    return p;
+}
+
+void keen_cf_defer_begin()
+{
+    t_kcf_deferring = true;
+}
+
+bool keen_cf_defer_end()
+{
+    t_kcf_deferring = false;
+    return t_kcf_pipe != nullptr && t_kcf_pipe->staged;
+}
+
+void keen_cf_defer_start()
+{
+    kcf_pipe* const p = t_kcf_pipe;
+    if (p == nullptr || !p->staged || p->in_flight)
+    {
+        return;
+    }
+    p->staged = false;
+    std::swap(p->job, p->job_staged);
+    // No job is in flight here, so the temp buffer can grow.
+    p->job.temp = p->job.direct ? nullptr : keen_fast_buf_get(p->temp, (SIZE_T)p->job.out_total);
+    {
+        std::lock_guard<std::mutex> lock(p->m);
+        p->done = false;
+        p->go = true;
+    }
+    p->cv.notify_all();
+    p->in_flight = true;
+    ++Kcf_pipe_jobs;
+}
+
+unsigned int keen_cf_defer_finish()
+{
+    kcf_pipe* const p = t_kcf_pipe;
+    if (p == nullptr || !p->in_flight)
+    {
+        return 0;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    {
+        std::unique_lock<std::mutex> lock(p->m);
+        p->cv.wait(lock, [p] { return p->done; });
+    }
+    Kcf_pipe_wait_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    p->in_flight = false;
+    kcf_job& j = p->job;
+    if (j.ok)
+    {
+        return (unsigned int)j.actual_out;
+    }
+    return kcf_zlib_fallback(j.comp, j.total_compressed, j.dest.data(), j.sizes.data());
+}
+
 // Fast path (OpenRFG addition): reads the whole compressed entry into one buffer and inflates it with libdeflate
 // (about 2-3x faster than zlib on streamed containers, which spent most of the load time inflating). Needs the
 // number of chain entries so the output size is known; falls back to the zlib path below whenever it cannot be used.
 // Returns true when the read was handled (total_read holds the result, 0 on abort), false to use the original path.
+// While deferring (see above) it only reads, stages the inflate and returns the expected size.
 static bool keen_cf_read_compressed_fast(unsigned char** dest_buf, unsigned int total_compressed, unsigned int* num_bytes_to_read, unsigned int chain_count, cf_keen_open_file* cfp, uint64_t cur_file_pos, unsigned int& total_read_out)
 {
-    if (chain_count == 0 || total_compressed < 0x40000 || (cfp->m_flags & 8) != 0)
+    if (chain_count == 0 || total_compressed < 0x1000 || (cfp->m_flags & 8) != 0)
     {
         return false;
     }
@@ -179,15 +452,17 @@ static bool keen_cf_read_compressed_fast(unsigned char** dest_buf, unsigned int 
         return false;
     }
     const bool direct = chain_count == 1 && dest_buf[0] != nullptr;
+    kcf_pipe* const pipe = t_kcf_deferring ? kcf_pipe_get() : nullptr;
+    const bool defer = pipe != nullptr && !pipe->staged;
 
     const auto t0 = std::chrono::steady_clock::now();
-    unsigned char* comp = keen_fast_buf_get(t_fast_comp, (SIZE_T)total_compressed + 0x1000);
+    unsigned char* comp = keen_fast_buf_get(defer ? pipe->comp[pipe->next_comp] : t_fast_comp, (SIZE_T)total_compressed + 0x1000);
     unsigned char* temp = nullptr;
-    if (comp != nullptr && !direct)
+    if (comp != nullptr && !direct && !defer)
     {
         temp = keen_fast_buf_get(t_fast_temp, (SIZE_T)out_total);
     }
-    if (comp == nullptr || (!direct && temp == nullptr))
+    if (comp == nullptr || (!direct && !defer && temp == nullptr))
     {
         return false;
     }
@@ -225,91 +500,58 @@ static bool keen_cf_read_compressed_fast(unsigned char** dest_buf, unsigned int 
     }
     const auto t1 = std::chrono::steady_clock::now();
 
+    if (defer && !aborted)
+    {
+        kcf_job& j = pipe->job_staged;
+        j.comp = comp;
+        j.temp = nullptr;
+        j.total_compressed = total_compressed;
+        j.out_total = out_total;
+        j.direct = direct;
+        j.dest.assign(dest_buf, dest_buf + chain_count);
+        j.sizes.assign(num_bytes_to_read, num_bytes_to_read + chain_count);
+        j.ok = false;
+        j.actual_out = 0;
+        pipe->staged = true;
+        pipe->next_comp ^= 1;
+        ++Kcf_fast_calls;
+        Kcf_fast_in += total_compressed;
+        Kcf_fast_read_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+        cfp->m_async_num_bytes_read += (unsigned int)out_total;
+        total_read_out = (unsigned int)out_total;
+        return true;
+    }
+
     unsigned int total_read = 0;
     const char* path = "libdeflate";
     if (!aborted)
     {
-        unsigned char* out = direct ? dest_buf[0] : temp;
-        size_t out_avail = direct ? (size_t)num_bytes_to_read[0] : (size_t)out_total;
+        // One decompressor per thread, kept (it holds no state between calls).
+        static thread_local libdeflate_decompressor* t_ld = libdeflate_alloc_decompressor();
         size_t actual_out = 0;
-        libdeflate_decompressor* ld = libdeflate_alloc_decompressor();
-        int rc = -1;
-        int rc_raw = -1;
-        bool ok = false;
-        if (ld != nullptr)
+        if (kcf_inflate(t_ld, comp, total_compressed, dest_buf, num_bytes_to_read, chain_count, out_total, direct, temp, actual_out))
         {
-            // The streams end with a sync flush (00 00 FF FF) and no final block or checksum, which libdeflate
-            // rejects. After a sync flush the data is byte aligned, so an empty final block (03 00) is appended and
-            // the raw deflate data after the 2 byte zlib header is inflated.
-            if ((comp[0] & 0x0F) == 8 && (comp[1] & 0x20) == 0)
-            {
-                comp[total_compressed] = 0x03;
-                comp[total_compressed + 1] = 0x00;
-                actual_out = 0;
-                rc_raw = (int)libdeflate_deflate_decompress(ld, comp + 2, (size_t)total_compressed - 2 + 2, out, out_avail, &actual_out);
-                ok = rc_raw == LIBDEFLATE_SUCCESS;
-            }
-            if (!ok && Game_trace_file != nullptr)
-            {
-                GAME_TRACE("strf", "libdeflate failed zlib_rc=%d raw_rc=%d in=%u out_expected=%llu hdr=%02x%02x tail=%02x%02x%02x%02x", rc, rc_raw, total_compressed, (unsigned long long)out_total, comp[0], comp[1], comp[total_compressed - 4], comp[total_compressed - 3], comp[total_compressed - 2], comp[total_compressed - 1]);
-            }
-        }
-        if (ld != nullptr)
-        {
-            libdeflate_free_decompressor(ld);
-        }
-        if (ok)
-        {
-            if (!direct)
-            {
-                size_t off = 0;
-                for (unsigned int i = 0; i < chain_count && off < actual_out; ++i)
-                {
-                    size_t n = num_bytes_to_read[i];
-                    if (n > actual_out - off)
-                    {
-                        n = actual_out - off;
-                    }
-                    if (dest_buf[i] != nullptr)
-                    {
-                        memcpy(dest_buf[i], temp + off, n);
-                    }
-                    off += n;
-                }
-            }
             total_read = (unsigned int)actual_out;
         }
         else
         {
-            // libdeflate refused the stream (or the output did not fit): redo it with zlib from the buffered data.
             path = "zlib-fallback";
-            zlib_stream* decompressor = cf_alloc_decompressor();
-            if (decompressor != nullptr)
-            {
-                virtual_mempool pool;
-                pool.init(Vlib_temp_page_pool, "cf_read_pool", 0xC0000, false, 0x1000);
-                unsigned char* inflate_buffer = (unsigned char*)pool.alloc(0x80000, 0);
-                unsigned int dest_buf_read_remaining = num_bytes_to_read[0];
-                unsigned char* dest_buf_pos = dest_buf[0];
-                unsigned int dest_buf_index = 0;
-                decompressor->decompress_init();
-                total_read = cf_decompress_chain(total_compressed, comp, decompressor, dest_buf, num_bytes_to_read, dest_buf_pos, dest_buf_index, dest_buf_read_remaining, inflate_buffer, 0x80000);
-                decompressor->decompress_finish();
-                cf_release_decompressor(decompressor);
-            }
+            total_read = kcf_zlib_fallback(comp, total_compressed, dest_buf, num_bytes_to_read);
         }
         cfp->m_async_num_bytes_read += total_read;
     }
     const auto t2 = std::chrono::steady_clock::now();
+    ++Kcf_fast_calls;
+    Kcf_fast_in += total_compressed;
+    Kcf_fast_read_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count();
+    Kcf_fast_inflate_us += (uint64_t)std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count();
     if (Game_trace_file != nullptr)
     {
-        const auto t3 = std::chrono::steady_clock::now();
         const long read_ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         const long inflate_ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count();
-        const long free_ms = (long)std::chrono::duration_cast<std::chrono::milliseconds>(t3 - t2).count();
-        if (read_ms + inflate_ms + free_ms >= 30)
+        if (read_ms + inflate_ms >= 30)
         {
-            GAME_TRACE("strf", "%s compressed=%uKB inflated=%uKB alloc+read=%ldms inflate+scatter=%ldms free=%ldms", path, total_compressed / 1024, total_read / 1024, read_ms, inflate_ms, free_ms);
+            GAME_TRACE("strf", "%s compressed=%uKB inflated=%uKB alloc+read=%ldms inflate+scatter=%ldms", path, total_compressed / 1024, total_read / 1024, read_ms, inflate_ms);
         }
     }
     total_read_out = total_read;
@@ -361,6 +603,7 @@ unsigned int keen_cf_read_compressed_chain(unsigned char** dest_buf, unsigned in
         cfp->m_async_num_bytes_read += total_read;
         decompressor->decompress_finish();
         cf_release_decompressor(decompressor);
+        kcf_count_slow(dbg_read_us, dbg_inflate_us, total_compressed_bytes_to_read, total_read);
         return total_read;
     }
 
@@ -439,6 +682,7 @@ unsigned int keen_cf_read_compressed_chain(unsigned char** dest_buf, unsigned in
     }
     decompressor->decompress_finish();
     cf_release_decompressor(decompressor);
+    kcf_count_slow(dbg_read_us, dbg_inflate_us, total_compressed_bytes_to_read, total_read);
     if (Game_trace_file != nullptr && dbg_read_us + dbg_inflate_us >= 30000)
     {
         GAME_TRACE("strd", "compressed=%uKB inflated=%uKB disk_read=%ldms inflate=%ldms", total_compressed_bytes_to_read / 1024, total_read / 1024, dbg_read_us / 1000, dbg_inflate_us / 1000);

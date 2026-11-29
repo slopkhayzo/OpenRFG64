@@ -28,3 +28,4 @@ void intersection_controller_process_vehicle(vehicle* vp); // 0x00BCCA20 (:746)
 void intersection_controller_handle_vehicle_destroyed(vehicle* vp); // 0x00BCCAB0 (:782)
 void intersection_controller_update_vehicle_accel_decel(const vehicle* vp, float& overall_speed, float& overall_decel); // 0x00BCCAF0 (:798)
 bool intersection_controller_vehicle_at_top_of_queue(const vehicle* vp); // 0x00BC36C0 (:893)
+bool intersection_controller_openrfg_queue_info(const vehicle* vp, int& queue_index, int& queue_size); // OpenRFG diagnostics

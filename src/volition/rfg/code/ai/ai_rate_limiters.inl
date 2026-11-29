@@ -113,8 +113,29 @@ ai_queued_rate_limiter<P, N>::ai_queued_rate_limiter(int per_frame, int expire_f
     , granted_requests_per_frame(per_frame)
     , request_expire_frames(expire_frames)
     , request_pool(nullptr, nullptr, 0)
+    , openrfg_name(name)
 {
     reset();
+}
+
+// OpenRFG diagnostics
+template<typename P, int N>
+int ai_queued_rate_limiter<P, N>::openrfg_queue_pos(const npc* np)
+{
+    int queue_pos;
+    P old_priority;
+    return find_request(queue_pos, old_priority, ai_rate_limiters_handle_from_npc(np)) != nullptr ? queue_pos : -1;
+}
+
+template<typename P, int N>
+int ai_queued_rate_limiter<P, N>::openrfg_queue_count() const
+{
+    int count = 0;
+    for (int i = 0; i < N; ++i)
+    {
+        count += (int)request_pool.get_count(i);
+    }
+    return count;
 }
 
 // <enum ai_pathfind_priorities,3> 0x00673C90
@@ -164,6 +185,13 @@ void ai_queued_rate_limiter<P, N>::add_new_request(unsigned int np_handle, P pri
         request->since_first_request = 0;
         request->since_last_request = 0;
     }
+#ifdef OPENRFG_X64
+    else
+    {
+        void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+        openrfg_fail_log("ai-limiter-full", "%s queue full (%d): request from npc 0x%X dropped", openrfg_name, OPENRFG_AI_QUEUED_REQUESTS, np_handle);
+    }
+#endif
 }
 
 // <enum ai_replan_priorities,5> 0x0068DFB0 (:196)

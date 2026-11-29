@@ -42,6 +42,8 @@
 #include "volition/rfg/code/vehicle/vehicle_info.h"
 #include "volition/rfg/code/vehicle/vehicle_interaction.h"
 #include "volition/rfg/code/vehicle/vehicle_system.h"
+#include "volition/render_lib/code/rl_render_lib.h"
+#include "volition/render_lib/code/rl_screen_info.h"
 #include "volition/stream2/code/stream2.h"
 #include "volition/vlib/code/math/bbox.h"
 #include "volition/vlib/code/math/ix.h"
@@ -140,9 +142,10 @@ static const float MIN_TURINING_DOT = (float)cos(ANGLE_HALF_DEGREE); // 0x0374BF
 static const float MOVE_DIRECTION_DOT = (float)cos(ANGLE_45_DEGREES); // 0x0374BF20
 static const float FRONT_SIDE_DOT = (float)cos(ANGLE_50_DEGREES); // 0x0374BF2C
 static const float SPAWN_DIRECTION_DOT = (float)cos(ANGLE_45_DEGREES); // 0x0374BF78
-// Original bug: rfg.exe only reads this one (0x00B4ED2A), nothing writes it, so it is 0: 90 degrees, not 45. The MIN_DOT that
-// can_spawn_at_navp computes (0x0374BF3C) is a different static that nothing reads.
-static const float MIN_DOT = 0.0f; // 0x0374BF80
+// Original bug (fixed below): rfg.exe only reads this one (0x00B4ED2A), nothing writes it, so it is 0: 90 degrees, not 45. The
+// MIN_DOT that can_spawn_at_navp computes (0x0374BF3C) is a different static that nothing reads.
+// Deviation (OpenRFG): cos 45 degrees, as the one can_spawn_at_navp computes.
+static const float MIN_DOT = (float)cos(ANGLE_45_DEGREES); // 0x0374BF80
 // By alert level, then by density.
 static const int MAX_AMBIENT_NPC_COUNT[NUM_ALERT_LEVELS][NUM_AMB_SPAWN_DENSITY] = { // 0x01335CF8
     {0, 10, 20, 30},
@@ -354,6 +357,59 @@ static void destroy_ambient_vehicle(vehicle* vp)
     }
 }
 
+// OpenRFG (single player only): the emergency despawns (too many NPCs) take NPCs out of vehicles one by one. rfg.exe
+// takes the vehicle only with an NPC it finds in the driver's seat, so a vehicle whose driver was already gone, or whose
+// driver the seat test missed, was left standing on the road with nobody in it. These helpers let those paths take the
+// vehicle with its last occupant.
+bool openrfg_is_vehicle_driver(const vehicle* vp, const npc* np)
+{
+    if (vehicle_passenger_get_seat(vp, np) == VSI_DRIVER)
+    {
+        return true;
+    }
+    return !Multiplayer && (vehicle_passenger_in_seat(vp, VSI_DRIVER) == np || human_is_driving(np));
+}
+
+bool openrfg_despawn_empties_vehicle(const vehicle* vp, const npc* leaving, bool without_ambient_passengers)
+{
+    if (Multiplayer || vp == nullptr || !vp->m_flags.ambient_spawn || vp->is_killed())
+    {
+        return false;
+    }
+    const player* pp = player_get_local_player();
+    if (pp != nullptr && (pp->vehicle_handle == vp->get_handle() || pp->last_vehicle_driven == vp->get_handle()))
+    {
+        return false;
+    }
+    // Magic number: a vehicle's eight interaction slots (as delete_vehicle_passengers).
+    for (int slot = 0; slot < 8; slot++)
+    {
+        const unsigned int handle = vp->vii.humans[slot].handle;
+        const human* hp = handle != 0xFFFFFFFF ? World.object_from_handle<human>(handle) : nullptr;
+        if (hp == nullptr || hp == leaving || hp->is_killed())
+        {
+            continue;
+        }
+        if (hp->get_sub_type() == OT_SUB_HUMAN_NPC)
+        {
+            const npc* other = (const npc*)hp;
+            if (other->npc_flags.despawn_after_fade)
+            {
+                continue;
+            }
+            if (without_ambient_passengers && other->npc_flags.ambient_spawn && !openrfg_is_vehicle_driver(vp, other))
+            {
+                continue;
+            }
+        }
+        return false;
+    }
+    void openrfg_fail_log(const char* tag, const char* format, ...); // crash_early.cpp
+    openrfg_fail_log("veh-empty-despawn", "ambient vehicle 0x%X at (%.0f, %.0f, %.0f) despawns with its last occupant (npcs %d)",
+        vp->get_handle(), vp->pos.x, vp->pos.y, vp->pos.z, World.get_num_objects<npc>());
+    return true;
+}
+
 // 0x00B419F0 (:2575)
 // LTCG: np in ESI.
 static void start_npc_despawn(npc* np)
@@ -405,8 +461,8 @@ static int max_vehicle_count_base(const ambient_spawn_info* amb_spawn_info)
 {
     if (mission_is_active() && (unsigned int)Amb_veh_alert_level_lock < NUM_ALERT_LEVELS && (unsigned int)Amb_veh_density_level_lock < NUM_AMB_SPAWN_DENSITY)
     {
-        // Original bug: a mission's vehicle lock reads the NPC table (0x00B41131).
-        return MAX_AMBIENT_NPC_COUNT[Amb_veh_alert_level_lock][Amb_veh_density_level_lock];
+        // Original bug (fixed below): a mission's vehicle lock read the NPC table (0x00B41131).
+        return MAX_AMBIENT_VEHICLE_COUNT[Amb_veh_alert_level_lock][Amb_veh_density_level_lock]; // Deviation (OpenRFG): the vehicle table
     }
     const gfm_alert_levels alert = gsm_get_alert_level();
     if ((unsigned int)alert >= NUM_ALERT_LEVELS)
@@ -610,6 +666,51 @@ static bool asm_restrict_passenger_spawning()
     return (int)gsm_get_alert_level() >= 2 || mission_is_active() || !activity_none();
 }
 
+#ifdef OPENRFG_X64
+// OpenRFG: the cosine of the half-angle that counts as in front of the camera. update_region sets it each frame from the
+// camera's horizontal field of view plus a margin, so a turn of the camera does not show what spawned beside the view.
+static float Front_of_camera_dot = FRONT_OF_CAMERA_DOT;
+
+static void update_front_of_camera_dot()
+{
+    // Magic numbers: 20 degrees of margin, at least the original 45 degrees, at most 85 (something stays behind).
+    static const float DEG = 0.017453292f;
+    const rl_screen_info* screen_info = rl_render_lib::get_instance()->get_screen_info();
+    float aspect = screen_info != nullptr ? screen_info->get_aspect_ratio() : 1.7777778f;
+    if (!(aspect >= 1.0f && aspect <= 4.0f))
+    {
+        aspect = 1.7777778f;
+    }
+    float fov = Rfg_camera.real_fov;
+    if (!(fov > 1.0f && fov < 170.0f))
+    {
+        fov = 45.0f;
+    }
+    float half = atanf(tanf(fov * 0.5f * DEG) * aspect) + 20.0f * DEG;
+    half = half < 45.0f * DEG ? 45.0f * DEG : (half > 85.0f * DEG ? 85.0f * DEG : half);
+    Front_of_camera_dot = cosf(half);
+}
+#endif
+
+// rfg.exe: within 45 degrees of the camera's facing, in 3D. OpenRFG x64: since pedestrians and traffic spawn all around
+// the player there, the cone is the whole visible width plus a margin, measured flat, so a pitched camera or a node up a
+// slope does not drop out of it. In front of the camera the spawn ring starts at 60 m (100 m for traffic), else at 20 m.
+static bool in_front_of_camera(const matrix& camera_orient, const vector& to_camera)
+{
+#ifdef OPENRFG_X64
+    const float fx = camera_orient.fvec.x, fz = camera_orient.fvec.z;
+    const float flen = sqrtf(fx * fx + fz * fz);
+    const float plen = sqrtf(to_camera.x * to_camera.x + to_camera.z * to_camera.z);
+    if (flen < 0.1f || plen < 0.0001f)
+    {
+        return FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    }
+    return Front_of_camera_dot < (fx * to_camera.x + fz * to_camera.z) / (flen * plen);
+#else
+    return FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+#endif
+}
+
 // ---- player_bounding_region
 // 0x00B41BF0 (:4318)
 // Magic numbers: 20 m from the camera, and 60 m in front of it.
@@ -632,7 +733,7 @@ bool player_bounding_region::inside_min_radius_npc(const vector& point) const
     {
         return true;
     }
-    const bool in_front = FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    const bool in_front = in_front_of_camera(camera_orient, to_camera);
     if (in_front && min_velocity_ped_spawn_distance < MIN_CAMERA_PED_SPAWN_DISTANCE)
     {
         return camera_dist < MIN_CAMERA_PED_SPAWN_DISTANCE;
@@ -672,7 +773,7 @@ bool player_bounding_region::inside_min_radius_vehicle(const vector& point) cons
     {
         return true;
     }
-    const bool in_front = FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    const bool in_front = in_front_of_camera(camera_orient, to_camera);
     if (in_front && min_velocity_veh_spawn_distance < MIN_CAMERA_VEH_SPAWN_DISTANCE)
     {
         return camera_dist < MIN_CAMERA_VEH_SPAWN_DISTANCE;
@@ -711,7 +812,7 @@ bool player_bounding_region::outside_max_radius_npc(const vector& point) const
     {
         return false;
     }
-    const bool in_front = FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    const bool in_front = in_front_of_camera(camera_orient, to_camera);
     if (in_front && min_velocity_ped_spawn_distance < MIN_CAMERA_PED_SPAWN_DISTANCE)
     {
         return MAX_CAMERA_PED_SPAWN_DISTANCE < camera_dist;
@@ -750,7 +851,7 @@ bool player_bounding_region::outside_max_radius_vehicle(const vector& point) con
     {
         return false;
     }
-    const bool in_front = FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    const bool in_front = in_front_of_camera(camera_orient, to_camera);
     if (in_front && min_velocity_veh_spawn_distance < MIN_CAMERA_VEH_SPAWN_DISTANCE)
     {
         return MAX_CAMERA_VEH_SPAWN_DISTANCE < camera_dist;
@@ -789,7 +890,7 @@ bool player_bounding_region::in_spawn_region_npc(const vector& point) const
     {
         return false;
     }
-    const bool in_front = FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    const bool in_front = in_front_of_camera(camera_orient, to_camera);
     if (!in_front || MIN_CAMERA_PED_SPAWN_DISTANCE <= min_velocity_ped_spawn_distance)
     {
         if (!ignore_move_direction)
@@ -831,7 +932,7 @@ bool player_bounding_region::in_spawn_region_vehicle(const vector& point) const
     {
         return false;
     }
-    const bool in_front = FRONT_OF_CAMERA_DOT < camera_orient.fvec * to_camera;
+    const bool in_front = in_front_of_camera(camera_orient, to_camera);
     if (!in_front || MIN_CAMERA_VEH_SPAWN_DISTANCE <= min_velocity_veh_spawn_distance)
     {
         if (!ignore_move_direction)
@@ -881,6 +982,9 @@ void player_bounding_region::update_region()
         camera_pos = Rfg_camera.real_pos;
         camera_orient = Rfg_camera.real_orient;
     }
+#ifdef OPENRFG_X64
+    update_front_of_camera_dot();
+#endif
     pp_pos = pp->pos;
     pp_move_direction = pp->velocity;
     pp_move_speed = pp_move_direction.mag_and_normalize_safe();
@@ -1197,16 +1301,18 @@ static void do_frame_delete_in_vehicle(const player* pp, npc* np, vehicle* vp)
         return;
     }
     const human* driver = vehicle_passenger_in_seat(vp, VSI_DRIVER);
+    // OpenRFG (single player only): also the vehicle's last occupant takes the vehicle (openrfg_despawn_empties_vehicle).
+    const bool takes_vehicle = np == driver || openrfg_despawn_empties_vehicle(vp, np, false);
     if (vp->is_offscreen())
     {
-        if (np == driver || vehicle_get_num_passengers(vp) < 2)
+        if (takes_vehicle || vehicle_get_num_passengers(vp) < 2)
         {
             World.destroy_object(vp, false);
         }
         World.destroy_object(np, false);
         return;
     }
-    if (np == driver)
+    if (takes_vehicle)
     {
         vehicle_fade_out(vp, 1000, true, false);
     }
@@ -1401,12 +1507,21 @@ static int delete_vehicle_passengers(bool remove_on_screen)
             continue;
         }
         const bool offscreen = vp->is_offscreen();
+        // OpenRFG (single player only): with no driver left to keep, taking the passengers would leave the vehicle empty
+        // on the road, so it goes with them.
+        if (openrfg_despawn_empties_vehicle(vp, nullptr, true))
+        {
+            num_deleted += vehicle_get_num_passengers(vp);
+            destroy_ambient_vehicle(vp);
+            continue;
+        }
         // Magic number: a vehicle's eight interaction slots (rfg.exe steps 0x68 bytes up to 0x340).
         for (int seat = 0; seat < 8; seat++)
         {
             const unsigned int human_handle = vp->vii.humans[seat].handle;
             npc* np = human_handle != 0xFFFFFFFF ? World.object_from_handle<npc>(human_handle) : nullptr;
-            if (np == nullptr || !np->npc_flags.ambient_spawn || vehicle_passenger_get_seat(vp, np) == VSI_DRIVER)
+            // OpenRFG: openrfg_is_vehicle_driver is the seat test in multiplayer; single player also keeps the one driving.
+            if (np == nullptr || !np->npc_flags.ambient_spawn || openrfg_is_vehicle_driver(vp, np))
             {
                 continue;
             }
@@ -1502,7 +1617,8 @@ static void do_frame_despawn_npc_critical()
         }
         // OpenRFG: the seat is asked before the NPC goes. rfg.exe asked after, when it had left the vehicle and had no
         // seat, so the vehicle stayed with nobody in it: the empty civilian cars found standing on the roads.
-        const bool driver = vp != nullptr && vehicle_passenger_get_seat(vp, np) == VSI_DRIVER;
+        // OpenRFG (single player only): also the one driving, and the vehicle's last occupant, take the vehicle.
+        const bool driver = vp != nullptr && (openrfg_is_vehicle_driver(vp, np) || openrfg_despawn_empties_vehicle(vp, np, false));
         World.destroy_object(np, false);
         if (driver)
         {

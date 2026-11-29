@@ -1560,7 +1560,11 @@ object_convoy* convoy_create(const object_patrol* patrol, const convoy_definitio
     {
         convoy->set_persistent(true);
     }
-    // Original bug kept: a failed creation (a full pool, or no route) reads through null here.
+    // Original bug (fixed below): a failed creation (a full pool, or no route) read through null here.
+    if (convoy == nullptr)
+    {
+        return nullptr; // Deviation (OpenRFG): no convoy to spawn.
+    }
     if (!convoy->spawn_squads())
     {
         World.destroy_object(convoy, false);

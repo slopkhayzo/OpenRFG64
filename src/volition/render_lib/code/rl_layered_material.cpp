@@ -135,7 +135,8 @@ void rl_layered_material::init(unsigned int name_checksum, rl_material_layer* la
         m_total_depth_passes += base_surface_passes;
     }
     // Original bug kept: name_checksum is never stored, so m_name_checksum keeps whatever the pool slot held (the
-    // factory objects are not cleared by create()); compare(exhaustive) and get_name_checksum read that.
+    // factory objects are not cleared by create()); compare(exhaustive) and get_name_checksum read that. Kept on purpose:
+    // storing it lets find_material_index and the skybox cloud lookup start matching layered materials (a visible change).
     (void)name_checksum;
 }
 

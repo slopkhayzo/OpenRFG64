@@ -73,7 +73,8 @@ void automobile_tire_track_infos_read_table()
     xml_element* root = xml_find(element, "Tire_track_decal");
     for (int i = 0; i < Num_tire_track_decal_infos; i++) {
         if (root == NULL) {
-            return; // Original bug kept: the table stays open
+            xml_table_close(element); // Deviation (OpenRFG): closed (original bug: the table stayed open)
+            return;
         }
         track_decal_info& info = Tire_track_decal_infos[i];
         info.decal_info_index = decal_info_find(xml_table_get_req_string_ref(root, "Name"));
@@ -410,8 +411,9 @@ void automobile_play_collision_effects(automobile* ap, unsigned int component_in
     else {
         orient.make_rvec(relative, *normal);
     }
-    // Original bug kept: the effect is played with the vehicle's orientation; the matrix just made goes unused.
-    scrape->m_effect_obj = effects_play(ap->info->m_effect_scrape, *position, ap->orient, true, 0xFFFFFFFF, -1, 0xFFFFFFFF, 1.0f, false, EFFECTS_CATEGORY_NONE);
+    // Original bug (fixed below): the effect was played with the vehicle's orientation; the matrix just made went unused.
+    // Deviation (OpenRFG): play it along the scrape.
+    scrape->m_effect_obj = effects_play(ap->info->m_effect_scrape, *position, orient, true, 0xFFFFFFFF, -1, 0xFFFFFFFF, 1.0f, false, EFFECTS_CATEGORY_NONE);
     object_effect* effect = vehicle_effect_from_handle(scrape->m_effect_obj);
     if (effect != NULL) {
         effect->set_expression_variable(EFFECTS_VAR_OBJECT_SPEED, relative_speed);
@@ -515,7 +517,10 @@ static bool vehicle_shake_applies(const vehicle* vp)
 // 0x00B66A60 (:898)
 void vehicle_camera_shake_play_engine_start(vehicle* vp)
 {
-    player* local = player_get_local_player(); // Original bug kept: not checked for null
+    player* local = player_get_local_player(); // Original bug (fixed below): not checked for null
+    if (local == NULL) {
+        return;
+    }
     if (human_in_vehicle_interaction(local, vp) || local->ground_obj_handle == vp->get_handle()) {
         const float blend = camera_shake_blend_value(vp);
         camera_shake_play("vehicle_start_small", 1.0f - blend, false);

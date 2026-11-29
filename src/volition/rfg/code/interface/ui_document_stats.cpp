@@ -497,8 +497,8 @@ void ui_stats_process_stats()
                         {
                             name = "MENU_NONE";
                         }
-                        // Original bug, kept: the weapon's name is passed as the format string.
-                        _snprintf_safe(value, 0x40, name);
+                        // Original bug (fixed below): the weapon's name was passed as the format string.
+                        _snprintf_safe(value, 0x40, "%s", name); // Deviation (OpenRFG): through "%s"
                     }
                     else
                     {

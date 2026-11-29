@@ -208,7 +208,8 @@ void bitmap_sheets_parse_table(const char* _fname, mempool_base* _perm_mempool, 
     xml_element* table = xml_find(root, "Table");
     if (table == nullptr)
     {
-        // Original bug kept: the temp pool is not restored to its mark when the table is missing.
+        // Original bug (fixed below): the temp pool was not restored to its mark when the table was missing.
+        _temp_mempool->restore_to_mark(mark); // Deviation (OpenRFG): restored
         return;
     }
     xml_element* cur = xml_find(table, "BitmapSheets");

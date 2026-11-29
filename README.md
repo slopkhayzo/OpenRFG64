@@ -25,7 +25,16 @@ You need:
 
 - Visual Studio 2022 or 2026 with *Desktop development with C++* and a Windows 10/11 SDK. The SDK's `fxc` and `dxc` compile the path tracer's shaders.
 - An NVIDIA RTX card for path tracing and DLSS. Frame generation needs an RTX 40 or 50.
-- Internet access the first time you configure. CMake downloads NVIDIA's DLSS SDK and Streamline into `external/rfgrt/third_party`: pinned releases, checked, and kept out of git because of their licences. `-DOPENRFG_FETCH_SDKS=OFF` skips the download.
+- NVIDIA's DLSS SDK and Streamline, kept out of git because of their licences. Put them next to the project folder (in `OpenRFG-main`'s parent), and CMake finds them there:
+
+  ```
+  <parent>\DLSS-310.9.16\DLSS-310.9.16\   (include\nvsdk_ngx.h)
+  <parent>\streamline-sdk-v2.14.16\       (include\sl.h)
+  <parent>\physx-5.12\physx-build\release-gpu\install\   (optional, see PhysX below)
+  <parent>\OpenRFG-main\
+  ```
+
+  If CMake doesn't find one, it downloads it into `external/rfgrt/third_party` (pinned releases, checked). That needs internet access, and `-DOPENRFG_FETCH_SDKS=OFF` turns it off. `-DOPENRFG_DLSS_SDK_DIR=`, `-DOPENRFG_STREAMLINE_SDK_DIR=` and `-DOPENRFG_PHYSX_INSTALL=` point at a folder elsewhere. CMake's output says which SDKs it found.
 
 From an *x64 Native Tools Command Prompt*:
 
@@ -42,7 +51,7 @@ set SHIM_MCCOMPAT=0x800000001
 
 `build_bink_helper.bat` builds the 32-bit helper that plays the game's videos; without it they stay black. If Visual Studio is installed elsewhere, edit the batch file's `VCVARS` line.
 
-**PhysX** (optional): build the PhysX SDK with rfgphys's patch from [RedFactionGuerrillaRemarstered-PhysX](https://github.com/slopkhayzo/RedFactionGuerrillaRemarstered-PhysX). Its README explains `tools\build_physx.cmd`, which needs CUDA 12.8. Then add `-DOPENRFG_PHYSX_INSTALL=<that repository>\third_party\physx-build\release-gpu\install` to the first command. Without it, PHYSICS offers only Havok.
+**PhysX** (optional): build the PhysX SDK with rfgphys's patch from [RedFactionGuerrillaRemarstered-PhysX](https://github.com/slopkhayzo/RedFactionGuerrillaRemarstered-PhysX). Its README explains `tools\build_physx.cmd`, which needs CUDA 12.8. Then put its `physx-build` folder in `<parent>\physx-5.12\` (above), or add `-DOPENRFG_PHYSX_INSTALL=<that repository>\third_party\physx-build\release-gpu\install` to the first command. Without it, PHYSICS offers only Havok.
 
 The backends' files go into `build\x64\src\openrfg\backends\`. Their settings are on *Display > General* (RENDERER, PHYSICS, KEEP DEBRIS, DLSS, FRAME GENERATION) and can only be changed from the main menu.
 

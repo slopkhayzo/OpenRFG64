@@ -54,8 +54,9 @@ salvage_created_event::salvage_created_event()
 }
 
 // 0x00A95DE0 (:124)
-// Original bugs kept: an unknown material name indexes Salvage_material_data with -1, a material with no Item_3d is read
-// again for ever because the next material is only found inside that branch, and Salvage_items has no bounds check.
+// Original bugs (fixed below): an unknown material name indexed Salvage_material_data with -1, a material with no Item_3d
+// was read again for ever because the next material was only found inside that branch, and Salvage_items had no bounds
+// check. Deviation (OpenRFG): such materials are skipped, and items past the 32 slots are dropped.
 static void salvage_parse_table()
 {
     xml_element* root = xml_table_parse("salvage.xtbl");
@@ -67,10 +68,16 @@ static void salvage_parse_table()
     while (material_elem != nullptr)
     {
         const salvage_material_type material = salvage_resolve_material_name(xml_table_get_req_string_ref(material_elem, "Name"));
+        if ((int)material < 0 || (int)material >= 3)
+        {
+            material_elem = xml_table_find_next(root, material_elem, "Material");
+            continue;
+        }
         xml_table_get_req_int(Salvage_material_data[material].value, material_elem, "Value");
         xml_element* item_elem = xml_table_find_req(xml_table_find_req(material_elem, "Item_list"), "Item_3d");
-        if (item_elem == nullptr)
+        if (item_elem == nullptr || next_item >= 32)
         {
+            material_elem = xml_table_find_next(root, material_elem, "Material");
             continue;
         }
         Salvage_material_data[material].first_index = next_item;
@@ -94,7 +101,7 @@ static void salvage_parse_table()
             Salvage_items[current].material = material;
             item_elem = xml_table_find_next(material_elem, item_elem, "Item_3d");
             next_item = current + 1;
-        } while (item_elem != nullptr);
+        } while (item_elem != nullptr && next_item < 32);
         Salvage_material_data[material].last_index = current;
         material_elem = xml_table_find_next(root, material_elem, "Material");
     }

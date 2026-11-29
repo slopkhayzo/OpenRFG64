@@ -1226,7 +1226,7 @@ void building_child_list::generate_lists(const object* new_objp)
     } while (child != first_child && child != nullptr);
 }
 
-// 0x00B481E0 (:505). Original bug kept: action_node_list is not cleared (generate_lists clears it anyway).
+// 0x00B481E0 (:505). Original bug (fixed below): action_node_list was not cleared (generate_lists clears it anyway).
 void building_child_list::reset()
 {
     spawn_objp = nullptr;
@@ -1235,6 +1235,7 @@ void building_child_list::reset()
     cover_node_list.clear();
     nav_node_list.clear();
     spawn_node_list.clear();
+    action_node_list.clear(); // Deviation (OpenRFG): with the others
 }
 
 // 0x00B42F70 (:524). Moves the nearest cell of the search list to the visited list.
@@ -1437,7 +1438,8 @@ static npc* spawn_npc(const npc_spawn_param_list& spawn_param_list, npc_spawn_pa
         return nullptr;
     }
 #endif
-    // Original bug kept (x86): a failed create_object_internal crashes on the next line's handle.
+    // Original bug (fixed above on x64; the x86 reference build keeps it): a failed create_object_internal crashed on
+    // the next line's handle.
     const unsigned int handle = spawn_params.np->get_handle();
     human* hp = handle != 0xFFFFFFFF ? World.object_from_handle<human>(handle) : nullptr;
     // Magic numbers: the byte at human_info +0x17F is a bool; it sets hflags bit 0x0C:1 once.

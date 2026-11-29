@@ -1145,9 +1145,10 @@ static bool nav_cell_walk_line_of_sight(const nav_cell_los_test_point& start_poi
             if (cell == end_cell) {
                 return true;
             }
-            // Original bug kept: the loop steps by a nav_cell from the first adjacent cell, not through adjacent_cells.
-            const nav_cell* adjacent = nav_cell_adjacent(cell, 0);
-            for (int i = 0; i < 3; i++, adjacent++) {
+            // Original bug (fixed below): the loop stepped by a nav_cell from the first adjacent cell, not through
+            // adjacent_cells. Deviation (OpenRFG): each of the three adjacent cells.
+            for (int i = 0; i < 3; i++) {
+                const nav_cell* adjacent = nav_cell_adjacent(cell, i);
                 if (adjacent == end_cell) {
                     return true;
                 }

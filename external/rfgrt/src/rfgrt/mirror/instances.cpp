@@ -114,7 +114,12 @@ const char* const kShaderNames[] = {
     "rfg-decal-bloodsplat", "rfg-stitchpiece", "rfg-metal", "rfg-brdf", "rfg-edf-vhc", "rfg-ed-oasisroof", "rfg-radiance",
     "rfg-heat-map", "rfg-orbital", "rfg-mp-nodecal_rimlight", "rfg-nodecal_rimlight", "rfg-blend-std-metal", "rfg-e-metal",
     "rfg-ed-metal", "rfg-brdf-env", "rfg-skin", "rfg-terrainblend", "rfg-brdf-cloth_rimlight", "rfg-brdf-cloth",
-    "rfg-skinshader"};
+    "rfg-skinshader",
+    // OpenRFG64: the terrain's and roads' shaders (rl_terrain_renderer.cpp), for the terrain probe
+    "rl_terrain_height_mesh", "rl_terrain_height_mesh_lowlod", "rl_terrain_height_mesh_blend", "rl_terrain_sidemap",
+    "rl_terrain_sidemap_single", "rl_terrain_road_layer2", "rl_terrain_road_layer3", "rl_terrain_road_layer4"};
+constexpr size_t kFirstTerrainShader = 43;  // kShaderNames' index of rl_terrain_height_mesh
+constexpr size_t kFirstRoadShader = 48;     // and of rl_terrain_road_layer2 (the last three)
 constexpr size_t kShaderNameCount = sizeof(kShaderNames) / sizeof(kShaderNames[0]);
 uint32_t g_shader_handles[kShaderNameCount];  // [0] rfg-glass, [1] rfg-glass-etched: also the faders' glass (glass_of)
 constexpr uint32_t kShaderUnread = 0xFFFFFFFDu;  // an entry whose material was not read (no handle is)
@@ -123,6 +128,85 @@ std::unordered_map<uint32_t, uint64_t> g_glass_shaders;  // shader handle -> tra
 std::unordered_map<uint32_t, uint64_t> g_fader_shaders;  // shader handle -> the vehicles' and the faders' entries read
 std::unordered_map<uint32_t, uint64_t> g_skinned_shaders;  // shader handle -> the skinned meshes' (characters') entries
 std::unordered_map<const uint8_t*, const void*> g_skinned_maps;  // their maps read (-> their entries' array)
+
+void lookup_eosglass();
+
+// OpenRFG64 probe (the terrain's and roads' textures for the rays, not made yet): the first few terrain and road
+// materials' textures and constants (textures::log_material_layout), and how many material maps of the meshes walked
+// draw a road shader (whether the roads reach the mirror at all). Snapshot thread only.
+std::vector<uint32_t> g_probed_materials;
+std::unordered_map<const uint8_t*, bool> g_road_maps;  // map -> draws a road shader (each map checked once)
+uint64_t g_road_maps_n = 0, g_road_instances = 0, g_terrain_maps_n = 0;
+
+void probe_material(const char* what, uint32_t handle) {
+    if (g_probed_materials.size() >= 12) return;
+    for (uint32_t h : g_probed_materials)
+        if (h == handle) return;
+    g_probed_materials.push_back(handle);
+    textures::log_material_layout(what, handle);
+}
+
+uint32_t material_shader(uint32_t handle) {
+    using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
+    __try {
+        const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
+        const uint8_t* d = m ? textures::material_data(m) : nullptr;  // (not a pointer yet: as the fault would)
+        return d ? *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader) : 0xFFFFFFFFu;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0xFFFFFFFFu;
+    }
+}
+
+bool is_road_shader(uint32_t shader) {
+    static_assert(kFirstRoadShader + 3 == kShaderNameCount && kFirstTerrainShader + 5 == kFirstRoadShader, "kShaderNames' order");
+    for (size_t k = kFirstRoadShader; k < kShaderNameCount; ++k)
+        if (shader == g_shader_handles[k]) return true;
+    return false;
+}
+
+// A height mesh instance's material map: rl_height_mesh_instance::m_material_map_p, the pointer just before
+// m_sub_mesh_index (0x110 / 0x114 on x86) on either build.
+void probe_terrain(const uint8_t* inst) {
+    if (g_probed_materials.size() >= 12) return;
+    lookup_eosglass();
+    const uint8_t* map = nullptr;
+    __try {
+        map = *reinterpret_cast<const uint8_t* const*>(inst + rfg::off::HeightMesh_subMeshIndex - sizeof(void*));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        map = nullptr;
+    }
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    if (!map || !map_entries(map, &materials, &num)) return;
+    ++g_terrain_maps_n;
+    for (uint32_t i = 0; i < num && i < 3; ++i) probe_material("terrain (height mesh slot)", materials[i]);
+}
+
+void probe_roads(const uint8_t* map) {
+    if (!map) return;
+    auto it = g_road_maps.find(map);
+    if (it != g_road_maps.end()) {
+        if (it->second) ++g_road_instances;
+        return;
+    }
+    if (g_road_maps.size() > 200000) g_road_maps.clear();
+    lookup_eosglass();
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    bool road = false;
+    if (map_entries(map, &materials, &num)) {
+        for (uint32_t i = 0; i < num && i < 32; ++i) {
+            if (!is_road_shader(material_shader(materials[i]))) continue;
+            road = true;
+            probe_material("road", materials[i]);
+        }
+    }
+    g_road_maps.emplace(map, road);
+    if (road) {
+        ++g_road_maps_n;
+        ++g_road_instances;
+    }
+}
 
 void lookup_eosglass() {
     if (g_eosglass_looked) return;
@@ -163,6 +247,12 @@ uint32_t transparent_entries(const uint32_t* materials, uint32_t num, uint32_t* 
             if (!m) continue;
             const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
             if (!d) continue;
+            // OpenRFG64: data not a pointer yet (textures::material_data) ends the map's read as the fault reading it
+            // would (the __except below), without the access violation.
+            if (textures::material_data_unset(m)) {
+                *translucent = 0;
+                return 0;
+            }
             const uint32_t shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
             if (*reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_flags) & 1u)
                 mask |= 1u << i;
@@ -199,6 +289,28 @@ std::string shaders_described(const std::unordered_map<uint32_t, uint64_t>& coun
 // buildShadowParamsProjectionTexture lays them down: one texture across its size / g_cloudShadowScale / 2 metres,
 // wrapping (its snap to whole tiles around the camera drops out), u = x 2 s / width - 2 s scroll.y, v = z 2 s / height +
 // 2 s scroll.x. None while the core has not got the texture.
+// OpenRFG64: the sky dome's ten colours (frame_scene.h sky_colors), the game's own function's (it blends the districts'
+// and the hours' values and applies their HDR intensity, as object_skybox_update_render_all hands them to rfg-skybox).
+void fill_sky(rfgrt_frame::SlotHeader* h) {
+    h->sky_valid = 0;
+    if (!rfg::rva::game_time_of_day_get_skybox_tod_colors) return;  // a retail build: not found by name
+    using Get = void(__cdecl*)(float*);
+    float c[40];
+    __try {
+        rfg::fn<Get>(rfg::rva::game_time_of_day_get_skybox_tod_colors)(c);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    float sum = 0.0f;
+    for (float v : c) {
+        if (!std::isfinite(v) || v < 0.0f || v > 1e4f) return;
+        sum += v;
+    }
+    if (sum <= 0.0f) return;  // all black: the game has no time of day loaded yet (main menu)
+    memcpy(h->sky_colors, c, sizeof(c));
+    h->sky_valid = 1;
+}
+
 void fill_clouds(rfgrt_frame::SlotHeader* h) {
     memset(h->cloud_uv, 0, sizeof(h->cloud_uv));
     memset(h->cloud_shadow, 0, sizeof(h->cloud_shadow));
@@ -263,7 +375,9 @@ bool mesh_emission(const uint8_t* map, float out[3], uint32_t* texture = nullptr
             float best = 0.0f;
             for (uint32_t i = 0; i < num; ++i) {
                 rfgrt_scene::MaterialEntry e;
-                if (!textures::material_entry(materials[i], &e) || !(e.flags & rfgrt_scene::kMaterialEmitter)) continue;
+                if (!textures::material_entry(materials[i], &e) || !(e.flags & rfgrt_scene::kMaterialEmitter) ||
+                    (e.flags & rfgrt_scene::kMaterialArea))
+                    continue;
                 const float c[3] = {e.color[0] * e.self_illumination, e.color[1] * e.self_illumination,
                                     e.color[2] * e.self_illumination};
                 const float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
@@ -333,7 +447,8 @@ uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* t
     e.mask = transparent_entries(materials, num, &translucent, shaders);
     // A map whose every entry (three or more) is transparent is an object made to fade in and out (the vehicles' are
     // all so, whatever their number), not glass all over: its glass is the entries drawing the plain glass's shaders
-    // (the windows), the rest solid.
+    // (the windows), the rest solid. OpenRFG64: and the effects' (rfg-vfx-*: glow halos, force fields, scrolling energy),
+    // which are never solid: made so, a force field blocked the sun and its light (GI.EffectGlow) lit nothing beyond it.
     const uint32_t entries = num < 32 ? num : 32;
     if (vehicle || (entries >= 3 && e.mask == (entries == 32 ? 0xFFFFFFFFu : (1u << entries) - 1u))) {
         uint32_t panes = 0;
@@ -342,6 +457,8 @@ uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* t
             if (shaders[i] == kShaderUnread) continue;
             ++g_fader_shaders[shaders[i]];
             if (shaders[i] == g_shader_handles[0] || shaders[i] == g_shader_handles[1]) panes |= 1u << i;
+            for (size_t k = 0; k < kShaderNameCount; ++k)
+                if (shaders[i] == g_shader_handles[k] && strncmp(kShaderNames[k], "rfg-vfx-", 8) == 0) panes |= 1u << i;
         }
         e.mask = panes;
         translucent = 0;
@@ -380,6 +497,8 @@ struct MaterialsWaiting {
     int64_t since = 0, checked = -1;
 };
 std::unordered_map<uint32_t, MaterialsWaiting> g_materials_waiting;
+uint64_t g_terrain_materials = 0;  // OpenRFG64: height meshes given their baked colour map
+uint64_t g_road_materials = 0;     // OpenRFG64: road materials lit as the terrain
 std::atomic<size_t> g_materials_waiting_n{0};  // its size, for the log (another thread)
 constexpr int64_t kMaterialsWait = 300;
 uint64_t g_materials_records = 0, g_materials_partial = 0, g_materials_unread = 0, g_material_entries = 0,
@@ -413,7 +532,12 @@ bool write_mesh_materials(uint32_t mesh, const MaterialsWaiting& w, bool partial
     if (partial) ++g_materials_partial;
     return true;
 }
-void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent, bool skinned = false) {
+// `terrain`: a height mesh's map. Its entries (the LOD materials) all get the subzone's baked colour map, which only
+// the far LODs' materials name; a map without one sends nothing (the core keeps GI.TerrainAlbedo there).
+// `plain`: no map (a stitch piece's generated skirt): every entry the terrain without a texture (GI.TerrainAlbedo and the
+// radiance cache's light), not the grey a mesh without materials gets, brighter than the ground beside it.
+void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent, bool skinned = false,
+                         bool terrain = false, bool plain = false) {
     if (mesh < g_mesh_materials.size() && g_mesh_materials[mesh] == kMatDone) return;
     if (mesh >= (1u << 24)) return;
     if (mesh >= g_mesh_materials.size()) g_mesh_materials.resize(size_t(mesh) + 1024, kMatNew);
@@ -425,11 +549,45 @@ void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint
         w.since = g_glass_scene;
         const uint32_t* materials = nullptr;
         uint32_t num = 0;
-        if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
+        if (plain) {
+            w.entries.resize(rfgrt_scene::kMaxMaterialEntries);
+            for (auto& e : w.entries) {
+                e = rfgrt_scene::MaterialEntry{};
+                e.texture = textures::kNone;
+                e.tiling[0] = e.tiling[1] = 1.0f;
+                e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                e.flags = rfgrt_scene::kMaterialTerrain;
+            }
+        } else if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
             const uint32_t n = num < rfgrt_scene::kMaxMaterialEntries ? num : rfgrt_scene::kMaxMaterialEntries;
             w.entries.resize(n);
-            for (uint32_t i = 0; i < n; ++i) {
+            uint32_t comb = textures::kNone;
+            for (uint32_t i = 0; i < n && terrain && comb == textures::kNone; ++i) comb = textures::terrain_colour(materials[i]);
+            if (terrain) {
+                if (comb == textures::kNone) {
+                    st = kMatDone;  // no baked colour: left unknown
+                    return;
+                }
+                for (auto& e : w.entries) {
+                    e = rfgrt_scene::MaterialEntry{};
+                    e.texture = comb;
+                    e.tiling[0] = e.tiling[1] = 1.0f;
+                    e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                    e.flags = rfgrt_scene::kMaterialTerrain;  // its detail over GI.TerrainAlbedo (scene_ring.h)
+                }
+                ++g_terrain_materials;
+            }
+            for (uint32_t i = 0; i < n && !terrain; ++i) {
                 if (!textures::material_entry(materials[i], &w.entries[i])) ++g_materials_unread;
+                // OpenRFG64: a road is a strip of the terrain along it (the game blends the terrain's layers and the
+                // road's by the subzone's alpha map, fading its edges): lit as the terrain is (kMaterialTerrain: the
+                // ground's brightness, its texture only the detail), not as a material under the full sun, a pale band
+                // wider than the road with the terrain's cells stepping through it
+                if (!skinned && (lookup_eosglass(), is_road_shader(material_shader(materials[i])))) {
+                    w.entries[i].flags |= rfgrt_scene::kMaterialTerrain;
+                    w.entries[i].color[0] = w.entries[i].color[1] = w.entries[i].color[2] = 1.0f;
+                    ++g_road_materials;
+                }
                 // OpenRFG64: a character's materials never give off light: its self-illuminated cloth (GI.SelfLit) lit
                 // up bright as a lamp (the yellow trousers)
                 if (skinned && (w.entries[i].flags & rfgrt_scene::kMaterialEmitter)) {
@@ -805,7 +963,7 @@ void log_stats(Stats st) {
         LOG("instances: over the cap (%u): %.0f a scene left out for being farthest, beyond %.0f m on average, in %llu of %llu scenes",
             g_cap_logged, double(st.culled) / double(st.cut_frames), st.cut_m / double(st.cut_frames),
             static_cast<unsigned long long>(st.cut_frames), static_cast<unsigned long long>(st.snapshots));
-    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f; left out by class: %s; by the "
+    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts %.1f (the generated ones for reflections only); left out by class: %s; by the "
         "class of what they draw (not an rl_mesh): %s",
         double(st.vehicles) / f, double(st.skirts) / f, st.other_classes.describe(f).c_str(),
         st.other_renderables.describe(f).c_str());
@@ -833,6 +991,13 @@ void log_stats(Stats st) {
         g_materials_waiting_n.load(), static_cast<unsigned long long>(g_material_entries),
         static_cast<unsigned long long>(g_material_textured), static_cast<unsigned long long>(g_materials_unread));
     textures::log_stats();
+    LOG("instances: probe: material maps drawing a road shader (rl_terrain_road_layer2/3/4: %08X %08X %08X) among the "
+        "meshes walked: %llu (%llu instances so far); height meshes given their baked colour map %llu; road materials "
+        "logged %zu; road materials lit as the terrain %llu",
+        g_shader_handles[kFirstRoadShader], g_shader_handles[kFirstRoadShader + 1], g_shader_handles[kFirstRoadShader + 2],
+        static_cast<unsigned long long>(g_road_maps_n), static_cast<unsigned long long>(g_road_instances),
+        static_cast<unsigned long long>(g_terrain_materials), g_probed_materials.size(),
+        static_cast<unsigned long long>(g_road_materials));
     screen_quads::log_stats();
     LOG("instances: the lighting constants of the lit passes in %llu of %llu scenes; render()'s renderer held others in %llu "
         "of them (the fog off or of another colour in %llu)",
@@ -1076,6 +1241,9 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
             }
             if (cls == g_class.height_mesh) {
                 const int32_t sub = rfg::field<int32_t>(inst, rfg::off::HeightMesh_subMeshIndex);
+                // OpenRFG64: its subzone's baked colour map for the rays' hits (mirrors: roads' and ground's colour)
+                send_mesh_materials(mesh, rfg::field<const uint8_t*>(inst, rfg::off::HeightMesh_subMeshIndex - uint32_t(sizeof(void*))),
+                                    0, 0, false, true);
                 if (sample && !sampled_terrain) {
                     sampled_terrain = true;
                     const float* tp = reinterpret_cast<const float*>(inst + rfg::off::HeightMesh_targetPosition);
@@ -1124,17 +1292,26 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
                 emit(terrain, mesh, 0, rfgrt_frame::kKindTerrain, pass, 0);
                 continue;
             }
-            // Terrain skirts: strips hanging under each terrain tile's edges to hide the cracks between levels of detail;
-            // hidden under the ground as the game draws them, but rays meet them where they stand out of it (thin lines
-            // of shadow across the slopes).
+            // Terrain skirts: a stitch piece's skirts (game_render_terrain_create_stitched_piece), the ground the game
+            // fills the terrain's holes beside the roads and the stitch pieces with; where they stand out of the slopes,
+            // rays met them as thin lines of shadow. OpenRFG64: the generated ones (no root mesh: the subzone's stitch
+            // mesh, drawn with the terrain's material) go to the reflection rays alone (kKindSkirt): without them the
+            // windows looked through those holes to the sky. Their mesh has no materials: lit as the terrain. A blend
+            // skirt is its root mesh instance's geometry again (that one is drawn as a mesh): left out.
             if (cls == g_class.skirt_instance) {
                 ++skirts;
+                if (!rfg::field<const uint8_t*>(inst, rfg::off::SkirtInstance_root)) {
+                    send_mesh_materials(mesh, nullptr, 0, 0, false, false, true);
+                    emit(world, mesh, rfg::field<uint32_t>(inst, rfg::off::MeshInstance_submeshIndex), rfgrt_frame::kKindSkirt,
+                         pass, 0);
+                }
                 continue;
             }
             if (cls == g_class.mesh_instance || cls == g_class.skin_instance) {
                 const uint32_t before = n;
                 uint32_t mclear = 0, mtranslucent = 0;
                 uint8_t* const mmap = rfg::field<uint8_t*>(inst, rfg::off::MeshInstance_matMap);
+                if (cls == g_class.mesh_instance) probe_roads(mmap);  // OpenRFG64: do the roads reach the mirror
                 const uint32_t gw = glass_of(mmap, &mclear, &mtranslucent);
                 if (cls == g_class.skin_instance) count_skinned_shaders(mmap);
                 send_mesh_materials(mesh, mmap, mclear, mtranslucent, cls == g_class.skin_instance);
@@ -1301,6 +1478,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
         h->light_color[3] = scale;
     }
     fill_clouds(h);
+    fill_sky(h);
     h->skin_count = skin_n;
     h->bone_count = bone_n;
     h->skins_dropped = skins_dropped;

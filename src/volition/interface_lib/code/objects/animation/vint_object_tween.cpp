@@ -194,9 +194,10 @@ static float interp_ease_in_cubic(float _time, float _start, float _delta)
 // 0x0045C400 (:284)
 static float interp_ease_out_cubic(float _time, float _start, float _delta)
 {
-    // Original bug kept: Penner's "+ 1" is missing, so this runs from _start - _delta to _start
+    // Original bug (fixed below): Penner's "+ 1" was missing, so this ran from _start - _delta to _start
+    // Deviation (OpenRFG): runs from _start to _start + _delta.
     float v = (float)((double)_time - 1.0);
-    return (float)((double)v * _delta * v * v + _start);
+    return (float)(((double)v * v * v + 1.0) * _delta + _start);
 }
 
 // 0x0045C430 (:290)
@@ -284,10 +285,11 @@ static float interp_ease_out_sin(float _time, float _start, float _delta)
 // 0x0045C7A0 (:347)
 static float interp_ease_in_out_sin(float _time, float _start, float _delta)
 {
-    // Original bug kept: Penner's -c/2 has its sign lost, so this runs from _start to _start - _delta
+    // Original bug (fixed below): Penner's -c/2 had its sign lost, so this ran from _start to _start - _delta
+    // Deviation (OpenRFG): runs from _start to _start + _delta.
     float angle = (float)((double)_time * (double)3.1415927f);
     float c = (float)cos((double)angle);
-    return (float)(((double)c - 1.0) * ((double)_delta * 0.5) + _start);
+    return (float)((1.0 - (double)c) * ((double)_delta * 0.5) + _start);
 }
 
 // 0x0045C7E0 (:352)
@@ -318,8 +320,9 @@ static float interp_ease_in_out_circ(float _time, float _start, float _delta)
         float q = (float)sqrt((double)r);
         return (float)((double)_start - ((double)q - 1.0) * h);
     }
-    // Original bug kept: Penner subtracts 2 here; adding it makes the root negative, so the second half is NaN
-    float v = (float)((double)u + 2.0);
+    // Original bug (fixed below): Penner subtracts 2 here; adding it made the root negative, so the second half was NaN
+    // Deviation (OpenRFG): subtract 2.
+    float v = (float)((double)u - 2.0);
     float r = (float)(1.0 - (double)v * v);
     float q = (float)sqrt((double)r);
     return (float)(((double)q + 1.0) * h + _start);
@@ -329,7 +332,8 @@ static float interp_ease_in_out_circ(float _time, float _start, float _delta)
 static float interp_ease_out_bounce(float _time, float _start, float _delta)
 {
     // the thresholds and offsets are n/11 as float constants (4/11, 8/11, 6/11, 9/11, 10/11, 10.5/11); 7.5625 = 121/16
-    // Original bug kept: the 0.75, 0.9375 and 0.984375 bounce heights are not scaled by _delta
+    // Original bug (fixed below): the 0.75, 0.9375 and 0.984375 bounce heights were not scaled by _delta
+    // Deviation (OpenRFG): they are, so the bounce ends at _start + _delta.
     if (_time < 0.36363637f)
     {
         return (float)(7.5625 * _time * _time * _delta + _start);
@@ -337,15 +341,15 @@ static float interp_ease_out_bounce(float _time, float _start, float _delta)
     if (_time < 0.72727275f)
     {
         float v = (float)((double)_time - (double)0.54545456f);
-        return (float)((double)_delta * 7.5625 * v * v + 0.75 + _start);
+        return (float)((7.5625 * v * v + 0.75) * (double)_delta + _start);
     }
     if ((double)_time < (double)0.90909094f)
     {
         float v = (float)((double)_time - (double)0.8181818f);
-        return (float)((double)_delta * 7.5625 * v * v + 0.9375 + _start);
+        return (float)((7.5625 * v * v + 0.9375) * (double)_delta + _start);
     }
     float v = (float)((double)_time - (double)0.95454544f);
-    return (float)((double)_delta * 7.5625 * v * v + 0.984375 + _start);
+    return (float)((7.5625 * v * v + 0.984375) * (double)_delta + _start);
 }
 
 // 0x004681C0 (:371)
