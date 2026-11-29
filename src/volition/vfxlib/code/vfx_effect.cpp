@@ -765,6 +765,60 @@ static bool vfx_screens_path_traced()
     return Vfx_screen_lights == 0 && Rl_rt_screens_sink != nullptr && openrfg_backends_effective_renderer() == OPENRFG_RENDERER_PATH_TRACED;
 }
 
+// OpenRFG (VOM): whether the path tracer lights this effect itself: path tracing with its emitter lights on (rfgrt's
+// rfgrt_emitters_on, set by the path tracing backend: the light of the additive particles and the coronas, soft and
+// shadowed by its rays), and the effect has what gives them (rl_particle_renderer.cpp particle_emitter_add, its corona
+// render): a corona, or an emitter whose particles add their light (additive, or by their additive key) and are not
+// subtractive, distortion, always on top or drawn with the sky (rfgrt's 0x20000000 tag). The effect's own lights (its
+// template's, or the synthetic one above) would light it a second time then, by the game's light passes, a hard shadow
+// on them (a burning barrel, a weld, still lit by the game's light seconds after its arc had gone): they stay off.
+int (*Rl_rt_emitters_on)() = nullptr;
+static bool vfx_effect_path_traced(vfx_effect_template::vfx_data* data_p)
+{
+    if (Rl_rt_emitters_on == nullptr || openrfg_backends_effective_renderer() != OPENRFG_RENDERER_PATH_TRACED || Rl_rt_emitters_on() == 0)
+    {
+        return false;
+    }
+    if (data_p->num_coronas > 0)
+    {
+        return true;
+    }
+    const int no_light = rl_particle_material_data::MATERIAL_FLAG_SUBTRACTIVE | rl_particle_material_data::MATERIAL_FLAG_DISTORTION |
+                         rl_particle_material_data::MATERIAL_FLAG_ALWAYS_ON_TOP | 0x20000000;
+    for (int i = 0; i < data_p->num_emitters; i++)
+    {
+        const vfx_effect_template::emitter& emitter_r = data_p->emitters.to_pointer()[i];
+        if ((emitter_r.material.flags & no_light) != 0 || emitter_r.is_always_on_top)
+        {
+            continue;
+        }
+        if ((emitter_r.material.flags & rl_particle_material_data::MATERIAL_FLAG_ADDITIVE) != 0)
+        {
+            return true;
+        }
+        // (an iterative particle's key follows its keys only with use_additive_key_value, 0 without; the shader's
+        // particles stand for their mid-life key, as particle_emitter_add reads them)
+        float key = emitter_r.additive_key_mid_A;
+        if (emitter_r.is_iterative)
+        {
+            key = 0.0f;
+            if (emitter_r.use_additive_key_value)
+            {
+                const float keys[4] = {emitter_r.additive_key_start, emitter_r.additive_key_mid_A, emitter_r.additive_key_mid_B, emitter_r.additive_key_end};
+                for (float k : keys)
+                {
+                    key = k > key ? k : key;
+                }
+            }
+        }
+        if (key >= 0.5f)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // 0x00CA3CC0 (:450)
 void vfx_effect::kill_lights()
 {
@@ -1408,8 +1462,10 @@ void vfx_effect::update_dynamic_lights()
     {
         // OpenRFG: the synthetic light (see vfx_synthetic_light_profile).
         const vfx_synthetic_light_profile* profile_p = vfx_synthetic_light_profile_find(m_effect_template_p->m_vfx_data_p->effect_name.to_pointer());
-        // (a screen's light is the path tracer's while it traces: vfx_screens_path_traced)
-        if (profile_p == nullptr || Rl_dynamic_lights_level <= 0 || (profile_p->hue_from_screen && vfx_screens_path_traced()))
+        // (a screen's light is the path tracer's while it traces: vfx_screens_path_traced; another effect's while the path
+        // tracer lights it: vfx_effect_path_traced)
+        if (profile_p == nullptr || Rl_dynamic_lights_level <= 0 ||
+            (profile_p->hue_from_screen ? vfx_screens_path_traced() : vfx_effect_path_traced(m_effect_template_p->m_vfx_data_p)))
         {
             light_p->set_is_visible(false);
             return;
@@ -1523,6 +1579,17 @@ void vfx_effect::update_dynamic_lights()
         light_p->set_attenuation_start(1.0f);
         light_p->set_attenuation_end(radius);
         light_p->update_partition_system();
+        return;
+    }
+    // OpenRFG (VOM): the template's own lights stay off too while the path tracer lights the effect itself
+    // (vfx_effect_path_traced).
+    if (vfx_effect_path_traced(m_effect_template_p->m_vfx_data_p))
+    {
+        do
+        {
+            light_p->set_is_visible(false);
+            light_p = light_p->next;
+        } while (light_p != m_lights.first() && light_p != nullptr);
         return;
     }
     do
