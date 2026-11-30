@@ -50,6 +50,10 @@ namespace
 extern void (*Rl_rt_screens_sink)(const rfgrt_screen_quad* quads, unsigned int count);
 // vfx_effect.cpp: whether the path tracer's emitter lights light the effects (rfgrt_emitters_on).
 extern int (*Rl_rt_emitters_on)();
+// rl_scene_renderer_lighting.cpp: the path tracer takes the visible point and spot lights (rfgrt_scene_lights; asked
+// each frame through rfgrt_scene_lights_on): their light passes are not drawn then
+extern void (*Rl_rt_lights_sink)(const rfgrt_scene_light* lights, unsigned int count);
+extern int (*Rl_rt_lights_on)();
 extern int (*Rl_sky_haze_skip)(); // rl_scene_renderer.cpp: the game's sky haze stays off where the path tracer's fog did it
 
 bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
@@ -91,6 +95,15 @@ bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
     }
     // whether the path tracer's emitter lights light the effects (vfx_effect.cpp: the effects' own lights stay off then)
     Rl_rt_emitters_on = reinterpret_cast<int (*)()>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_emitters_on")));
+    // the game's lights path traced (Lights.PathTraced): both or neither
+    const auto lights_sink = reinterpret_cast<void (*)(const rfgrt_scene_light*, unsigned int)>(
+        reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_scene_lights")));
+    const auto lights_on = reinterpret_cast<int (*)()>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_scene_lights_on")));
+    if (lights_sink != nullptr && lights_on != nullptr)
+    {
+        Rl_rt_lights_sink = lights_sink;
+        Rl_rt_lights_on = lights_on;
+    }
     if (const auto sky_hazed = reinterpret_cast<int (*)()>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_sky_hazed"))))
     {
         Rl_sky_haze_skip = sky_hazed;
