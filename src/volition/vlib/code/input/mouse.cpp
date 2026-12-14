@@ -25,6 +25,18 @@ static int Mouse_y; // 0x01CDB4F0
 static int Mouse_raw_x; // 0x01CE2648
 static int Mouse_raw_y; // 0x01CDB4F8
 int Mouse_dwheel; // 0x01CDA5C4 (external since UI6: the control options' scroll bar)
+// OpenRFG: the debug menu owns the mouse while it is open (debug_menu.cpp sets both every frame it draws; a flag not
+// refreshed for 250 ms is ignored, so a menu that stopped drawing cannot keep the mouse). Then the cursor is free (not
+// relative) and clipped to the window, the game gets no movement, buttons or wheel, and the wheel adds up in
+// Mouse_menu_wheel for the menu to take.
+bool Mouse_input_swallowed = false;
+int Mouse_input_swallowed_ms = 0;
+volatile int Mouse_menu_wheel = 0;
+
+bool mouse_input_swallowed()
+{
+    return Mouse_input_swallowed && timer_get(TIMER_MILLISECONDS) - Mouse_input_swallowed_ms < 250;
+}
 float Mouse_x_scale = 1.0f; // 0x01518A5C
 float Mouse_y_scale = 1.0f; // 0x01518B58
 float Mouse_x_offset; // 0x01CE86E0

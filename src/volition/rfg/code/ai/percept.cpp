@@ -7840,6 +7840,12 @@ int ai_perception::collect_all_matching_beliefs(ai_belief** beliefs, int max_bel
     return count;
 }
 
+// OpenRFG (debug menu): whether every npc ignores the player (ai_ignore_player).
+bool ai_is_ignoring_player()
+{
+    return Ai_ignore_player;
+}
+
 // 0x00669670
 void ai_ignore_player(bool enable)
 {

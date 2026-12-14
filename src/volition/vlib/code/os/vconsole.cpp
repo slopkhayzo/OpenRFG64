@@ -1194,11 +1194,50 @@ int console_do_command(const char* text, ...)
     return -1;
 }
 
+// OpenRFG debug menu (new code): runs one debug console function (a "dcf" the retail game never registers) with an
+// argument line, as console_do_command runs a registered one. help: run it in help mode (its usage line). Returns -1
+// when an argument was bad (console_get_arg's longjmp), else 0. Game thread only.
+int console_call_function(void (*fn)(), const char* args, bool help)
+{
+    static char command_line[256];
+    static bool was_locked;
+    snprintf(command_line, sizeof(command_line), "dcf %s", args != nullptr ? args : "");
+    Console_command_line = command_line;
+    Console_debug_on = 0;
+    scanner_start_command(command_line);
+    was_locked = Cf_open_locked;
+#pragma warning(suppress : 4611) // console_get_arg reports a bad argument with longjmp
+    if (setjmp(Console_bad_arg) != 0)
+    {
+        Cf_open_locked = was_locked;
+        Console_command = 0;
+        Console_help = 0;
+        return -1;
+    }
+    console_get_arg(0xFFFFFFFF, 0); // the "dcf" placeholder for the command's name
+    Console_command = help ? 0 : 1;
+    Console_help = help ? 1 : 0;
+    Console_status = 0;
+    Cf_open_locked = false;
+    fn();
+    Cf_open_locked = was_locked;
+    Console_command = 0;
+    Console_help = 0;
+    return 0;
+}
+
+// OpenRFG debug menu: sees every console line (the menu's LOG page), whether or not the console is open.
+void (*Console_output_hook)(const char* text) = nullptr;
+
 // 0x005AF380 (:1334)
 // Before the first frame (dosbox) the text goes to the process console; then into the scrollback, one line per
 // newline (at most 89 characters each), only while the console is open or for chat text.
 void console_output(const char* text, color*, bool chat_text)
 {
+    if (Console_output_hook != nullptr)
+    {
+        Console_output_hook(text);
+    }
     if (Console_dosbox)
     {
         for (; *text != '\0'; text++)

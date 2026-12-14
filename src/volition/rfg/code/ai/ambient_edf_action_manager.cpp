@@ -38,9 +38,16 @@
 ambient_edf_info Current_ambient_edf_info; // 0x01642228
 bool Disable_ambient_edf = false; // 0x01D67DB6
 
-static timestamp Dump_civilian_cooldown; // 0x0164224C
-static timestamp Flyby_cooldown; // 0x01642250
-static timestamp Harass_player_cooldown; // 0x01642254
+timestamp Dump_civilian_cooldown; // 0x0164224C // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
+timestamp Flyby_cooldown; // 0x01642250 // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
+timestamp Harass_player_cooldown; // 0x01642254 // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
+// OpenRFG: the cooldown ranges (the original numbers) as globals the debug menu can change.
+int Dump_civilian_cooldown_min_ms = 120000;
+int Dump_civilian_cooldown_max_ms = 240000;
+int Flyby_cooldown_min_ms = 120000;
+int Flyby_cooldown_max_ms = 240000;
+int Harass_player_cooldown_min_ms = 240000;
+int Harass_player_cooldown_max_ms = 480000;
 static item_info* Civilian_id_item_info = nullptr; // 0x01D67DB8
 static int Check_id_anim_trigger_id; // 0x0164154C
 
@@ -386,7 +393,7 @@ void ambient_edf_info::amb_do_spawn_fly_by()
     {
         return;
     }
-    Flyby_cooldown.set_rand(120000, 240000);
+    Flyby_cooldown.set_rand(Flyby_cooldown_min_ms, Flyby_cooldown_max_ms);
     if (FLYER_SQUAD_DEF == nullptr || FLYER_VEH_GROUP == nullptr || ALERT_LEVEL_GREEN < gsm_get_alert_level() || srm_get_availible_slots(SPAWN_SLOT_VEHICLE_EDF_REINFORCEMENT, RESOURCE_SLOT_USER_ID_AMBIENT) < 1)
     {
         return;
@@ -518,7 +525,7 @@ void ambient_edf_info::amb_do_spawn_dump_civ()
     {
         return;
     }
-    Dump_civilian_cooldown.set_rand(120000, 240000);
+    Dump_civilian_cooldown.set_rand(Dump_civilian_cooldown_min_ms, Dump_civilian_cooldown_max_ms);
     const vector& player_pos = player_get_local_player()->pos;
     const district* current_district = district_get_from_pos(player_pos);
     if (current_district == nullptr || !current_district->get_allow_amb_edf_civ_dump())
@@ -586,7 +593,7 @@ void ambient_edf_info::amb_do_spawn_harass_player()
     {
         return;
     }
-    Harass_player_cooldown.set_rand(240000, 480000);
+    Harass_player_cooldown.set_rand(Harass_player_cooldown_min_ms, Harass_player_cooldown_max_ms);
     if (HARASS_SQUAD_DEF == nullptr)
     {
         return;
@@ -658,9 +665,9 @@ void amb_edf_action_manager_level_init_post()
 {
     Current_ambient_edf_info.reset();
     Current_ambient_edf_info.cooldown_timer.set(20000);
-    Dump_civilian_cooldown.set_rand(120000, 240000);
-    Harass_player_cooldown.set_rand(240000, 480000);
-    Flyby_cooldown.set_rand(120000, 240000);
+    Dump_civilian_cooldown.set_rand(Dump_civilian_cooldown_min_ms, Dump_civilian_cooldown_max_ms);
+    Harass_player_cooldown.set_rand(Harass_player_cooldown_min_ms, Harass_player_cooldown_max_ms);
+    Flyby_cooldown.set_rand(Flyby_cooldown_min_ms, Flyby_cooldown_max_ms);
     Civilian_id_item_info = object_item_get_info("amb_idcard");
     Check_id_anim_trigger_id = animlib_get_trigger_id("impact end");
 }
@@ -721,19 +728,19 @@ const vector& amb_edf_action_destination(const npc* np)
 // 0x005E00E0 (:1260)
 void amb_edf_set_dump_civ_cooldown()
 {
-    Dump_civilian_cooldown.set_rand(120000, 240000);
+    Dump_civilian_cooldown.set_rand(Dump_civilian_cooldown_min_ms, Dump_civilian_cooldown_max_ms);
 }
 
 // 0x005E0100 (:1265)
 void amb_edf_set_flyby_cooldown()
 {
-    Flyby_cooldown.set_rand(120000, 240000);
+    Flyby_cooldown.set_rand(Flyby_cooldown_min_ms, Flyby_cooldown_max_ms);
 }
 
 // 0x005E0120 (:1270)
 void amb_edf_set_harass_player_cooldown()
 {
-    Harass_player_cooldown.set_rand(240000, 480000);
+    Harass_player_cooldown.set_rand(Harass_player_cooldown_min_ms, Harass_player_cooldown_max_ms);
 }
 
 // 0x005E0140 (:1276)

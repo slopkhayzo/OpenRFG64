@@ -755,6 +755,8 @@ void gamestate_gp_handshake(rl_renderer* pRenderer)
     game_render_setup_frame(*pRenderer);
 }
 
+void debug_menu_render(); // debug/debug_menu.cpp
+
 // 0x007CD330 (:1360)
 void gamestate_gp_render(rl_renderer* pRenderer)
 {
@@ -780,6 +782,7 @@ void gamestate_gp_render(rl_renderer* pRenderer)
     hud_ui_render();
     interface_render();
     overlay_render();
+    debug_menu_render(); // OpenRFG: the debug menu (F1 / right shift), over everything
 }
 
 // 0x007C0200 (:1376)

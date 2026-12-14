@@ -1266,6 +1266,7 @@ add_library(rfg_gameplay STATIC
     ${RFG}/camera/camera_cutscene.cpp
     ${RFG}/camera/camera_satellite.cpp
     ${RFG}/weapons/grav_tether.cpp
+    ${RFG}/debug/debug_menu.cpp # OpenRFG: the debug menu (F1 / right shift)
     ${RFG}/gameplay/coop.cpp
     ${RFG}/cutscene/cutscene.cpp
     ${RFG}/cutscene/cutscene_audio.cpp

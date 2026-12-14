@@ -19,6 +19,9 @@ set(MAIN_SOURCES
     ${OPENRFG_STUBS_COMMON})
 
 add_executable(OpenRFG WIN32 crash_early.cpp main_hooks.cpp main_game_trace.cpp main_ui_command_line.cpp ${MAIN_SOURCES})
+# The debug menu's FUNCTIONS and GLOBALS lists (tools/gen_debug_menu_table.py, from this target's link map): they name
+# what only this executable links, so they live here and not in rfg_gameplay with the menu.
+target_sources(OpenRFG PRIVATE ../generated/debug_menu_table.cpp)
 # The Windows resources of rfg.exe (window icon 101, the framework's message texts). They belong to the executable:
 # the program loads them from its own module, and a static library would not carry them into the link.
 target_sources(OpenRFG PRIVATE

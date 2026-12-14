@@ -37,8 +37,8 @@
 #pragma init_seg(".CRT$XCUAG13")
 
 static bool Ai_use_grenades = true; // 0x016413E3, the low byte read from rfg.exe; nothing writes it
-static timestamp Global_ai_grenade_cooldown_timer; // 0x0164264C
-static timestamp Global_ai_bomb_cooldown_timer; // 0x01642650
+timestamp Global_ai_grenade_cooldown_timer; // 0x0164264C // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
+timestamp Global_ai_bomb_cooldown_timer; // 0x01642650 // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
 static unsigned int Global_ai_bomb_reservation_handle; // 0x01D65970
 
 // 0x005E6610 (:130). LTCG: np EDI.

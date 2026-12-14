@@ -528,8 +528,12 @@ void hud_process()
 }
 
 // 0x0087F400
+// OpenRFG: the FPS counter (top left), switched by the debug menu's FPS COUNTER row.
+bool Hud_show_fps = true;
+
 void hud_render()
 {
+    if (Hud_show_fps)
     { // OpenRFG: simple FPS counter, top left
         static const color fps_color(0xFF, 0xFF, 0x40, 0xFF);
         char fps_text[32];

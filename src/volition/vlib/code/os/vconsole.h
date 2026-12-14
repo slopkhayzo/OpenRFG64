@@ -161,6 +161,10 @@ char* strncpy_intelligent(char* buffer, int buffer_size, const char* delims, cha
 int find_substring(const char* needle, const char* haystack); // 0x0058CC10 (:2613)
 void unused_dcf_search(); // 0x005C56A0 (:2662)
 bool console_command_bool(const char* command_name, const char* bool_variable_name, bool bool_variable); // 0x005AFA10 (:2812)
+// OpenRFG debug menu (new code): console_call_function runs a debug console function with an argument line
+// (help: its usage); Console_output_hook sees every console line.
+int console_call_function(void (*fn)(), const char* args, bool help);
+extern void (*Console_output_hook)(const char* text);
 float console_command_float(const char* command_name, const char* float_variable_name, float& float_variable); // 0x005AFB10 (:2845)
 int console_command_int(const char* command_name, const char* int_variable_name, int int_variable); // 0x005AFC10 (:2875)
 void console_set_console_mode(vconsole_mode new_mode); // 0x0058CD30 (:2905)

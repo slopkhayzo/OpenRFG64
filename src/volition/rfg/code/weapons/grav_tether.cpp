@@ -1,6 +1,6 @@
 // OpenRFG: the Gravity Tether (see grav_tether.h). Not in rfg.exe.
 //
-// The tether is the EDF pistol while the tether is switched on (F4): control_gameplay skips the pistol's fire and
+// The tether is the EDF pistol while the tether is switched on (debug menu): control_gameplay skips the pistol's fire and
 // reload for it (grav_tether_owns_weapon), and grav_tether_do_frame reads the buttons instead. What it holds is moved
 // by setting velocities towards the hold point in front of the camera, so it still collides on the way:
 // - bodies (vehicles, debris, props, loose building pieces): their Havok body's linear velocity, the spin damped;
@@ -38,9 +38,9 @@
 
 void openrfg_log(const char*);
 
-// Magic numbers: keen's keyboard ids of F3 and F4 (inputsystem_win32.cpp, s_buttonIdKeyMap).
-static const unsigned int Grav_key_mode = 0x53;
-static const unsigned int Grav_key_toggle = 0x54;
+// The debug menu's requests (debug_menu.cpp; they were the F4 and F3 keys), handled by the next grav_tether_do_frame.
+static bool Grav_toggle_requested;
+static bool Grav_mode_requested;
 static const char* const Grav_weapon_name = "edf_pistol";
 static const float Grav_range = 250.0f; // metres the tether reaches
 static const float Grav_min_hold_dist = 3.0f;
@@ -1023,6 +1023,31 @@ void grav_tether_level_init()
     }
 }
 
+void grav_tether_request_toggle()
+{
+    Grav_toggle_requested = true;
+}
+
+void grav_tether_request_mode()
+{
+    if (!Grav_enabled)
+    {
+        Grav_mode = Grav_mode == GRAV_MODE_PIECE ? GRAV_MODE_CHUNK : GRAV_MODE_PIECE; // taken out with this mode
+        return;
+    }
+    Grav_mode_requested = true;
+}
+
+bool grav_tether_is_enabled()
+{
+    return Grav_enabled;
+}
+
+bool grav_tether_chunk_mode()
+{
+    return Grav_mode == GRAV_MODE_CHUNK;
+}
+
 void grav_tether_do_frame()
 {
     player* pp = Player;
@@ -1031,7 +1056,11 @@ void grav_tether_do_frame()
         return;
     }
     const float dt = Frametime;
-    if (key_just_pressed(Grav_key_toggle))
+    const bool toggle_requested = Grav_toggle_requested;
+    const bool mode_requested = Grav_mode_requested;
+    Grav_toggle_requested = false;
+    Grav_mode_requested = false;
+    if (toggle_requested)
     {
         if (!Grav_enabled)
         {
@@ -1054,7 +1083,7 @@ void grav_tether_do_frame()
     {
         return;
     }
-    if (key_just_pressed(Grav_key_mode))
+    if (mode_requested)
     {
         Grav_mode = Grav_mode == GRAV_MODE_PIECE ? GRAV_MODE_CHUNK : GRAV_MODE_PIECE;
         grav_message(Grav_mode == GRAV_MODE_PIECE ? "PIECE MODE" : "CHUNK MODE");

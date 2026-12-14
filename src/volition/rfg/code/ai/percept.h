@@ -562,6 +562,7 @@ bool target_tracking_obstruction_callback(object* hit_objp, void* cb_data); // 0
 bool collect_movers_callback(object* hit_objp, unsigned int shape_key, const void* user_data); // 0x0063E000 (:3279)
 bool collect_buildings_callback(object* hit_objp, unsigned int shape_key, const void* data); // 0x005EE330 (:3397)
 void ai_ignore_player(bool enable); // 0x00669670 (:12836)
+bool ai_is_ignoring_player(); // OpenRFG (debug menu)
 
 // OpenRFG: np (on foot) is in the local player's line of fire (aiming or just fired), single player only; *away_p gets
 // the flat direction out of it. percept.cpp has the details.

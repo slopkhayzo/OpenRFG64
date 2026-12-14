@@ -1841,6 +1841,22 @@ void weapons_set_unlimited_ammo(bool unlimited_ammo)
     Unlimited_ammo = unlimited_ammo;
 }
 
+// OpenRFG (debug menu): the switch above, and the player's never-empty magazine (a debug switch nothing set).
+bool weapons_get_unlimited_ammo()
+{
+    return Unlimited_ammo;
+}
+
+void weapons_set_unlimited_magazine_ammo(bool unlimited)
+{
+    Unlimited_magazine_ammo = unlimited;
+}
+
+bool weapons_get_unlimited_magazine_ammo()
+{
+    return Unlimited_magazine_ammo;
+}
+
 // 0x00BDD920 (:5596): the player's weapon override or the default, an npc's weapon's own; multiplayer adds the
 // rubber banding bonus.
 float weapons_get_autoaim_radius(const human* hp)

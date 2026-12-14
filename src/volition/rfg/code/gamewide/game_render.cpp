@@ -226,11 +226,20 @@ static void game_render_test_light_release()
     }
 }
 
+// OpenRFG debug menu: its TEST LIGHT row asks for the same switch as Ctrl+Shift+L.
+bool Dynamic_lights_test_light_toggle_request = false;
+
+bool game_render_test_light_on()
+{
+    return Dynamic_lights_test_light_p != nullptr;
+}
+
 static void game_render_test_light_update()
 {
     static bool s_key_was_down = false;
     const bool down = (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x10) & 0x8000) != 0 && (GetAsyncKeyState('L') & 0x8000) != 0; // VK_CONTROL, VK_SHIFT
-    const bool toggled = down && !s_key_was_down;
+    const bool toggled = (down && !s_key_was_down) || Dynamic_lights_test_light_toggle_request;
+    Dynamic_lights_test_light_toggle_request = false;
     s_key_was_down = down;
     if (toggled)
     {

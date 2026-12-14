@@ -18,6 +18,10 @@ extern float Mouse_scaled_y; // 0x01CDA5C0
 extern int Mouse_dwheel; // 0x01CDA5C4, the wheel's movement this frame (external since UI6)
 extern float Mouse_sensitivity; // 0x01518A30, the options' mouse sensitivity (1.0 in .data)
 extern float Mouse_pixel_multiplier; // 0x01518A34, analog value per pixel of mouse movement (0.09 in .data)
+extern bool Mouse_input_swallowed; // OpenRFG: the debug menu owns the mouse (mouse.cpp)
+extern int Mouse_input_swallowed_ms; // OpenRFG: when it last said so (TIMER_MILLISECONDS)
+extern volatile int Mouse_menu_wheel; // OpenRFG: wheel movement while the menu owns the mouse, taken by the menu
+bool mouse_input_swallowed(); // OpenRFG: Mouse_input_swallowed, refreshed in the last 250 ms
 
 void reset_scroll(); // 0x00568EA0 (:27)
 void mouse_init(); // 0x0059A3F0 (:59)

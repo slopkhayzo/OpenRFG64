@@ -156,9 +156,9 @@ static tweak_table_item Tweak_table_item_Activity_cooldown_per_ready_ms("Activit
 static hud_message_handle Activity_gps_message_handle = (hud_message_handle)0xFFFFFFFF; // 0x016512EC
 static timestamp Next_cover_check_time; // 0x0165194C
 static timestamp Activity_spawn_period; // 0x01651950
-static timestamp Post_mission_cooldown; // 0x01651954
-static timestamp Post_activity_cooldown; // 0x01651958
-static timestamp Post_leave_safehouse_cooldown; // 0x0165195C
+timestamp Post_mission_cooldown; // 0x01651954 // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
+timestamp Post_activity_cooldown; // 0x01651958 // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
+timestamp Post_leave_safehouse_cooldown; // 0x0165195C // OpenRFG: not static, so the debug menu lists it (GLOBALS: time left)
 static activity_modes Current_activity_mode; // 0x02229590
 static bool Last_cover_blow_result; // 0x02229594
 static bool Activity_spawn_disable; // 0x02229595

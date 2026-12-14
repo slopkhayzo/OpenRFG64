@@ -318,13 +318,19 @@ bool key_query_modifier(unsigned int key)
 // Queues each key that differs from the snapshot's keyboard, clears the per-frame flags and masks, then applies the
 // queued changes in order.
 void openrfg_log(const char*);
+// OpenRFG debug menu: while set, the game sees every key up (the menu reads the keyboard itself). The menu refreshes
+// Key_input_swallowed_ms each frame it draws; a flag not refreshed for 250 ms is ignored, so a menu that stopped being
+// drawn (level teardown) cannot leave the keyboard dead.
+bool Key_input_swallowed = false;
+int Key_input_swallowed_ms = 0;
 void key_poll()
 {
     const cached_keyboard_state& keyboard = Cached_input_states[Current_cached_input_state].keyboard;
+    const bool swallowed = Key_input_swallowed && timer_get(TIMER_MILLISECONDS) - Key_input_swallowed_ms < 250;
     unsigned int tail = Key_state_change_tail;
     for (unsigned int i = 0; i < 256; i++)
     {
-        const bool down = keyboard.keys[i];
+        const bool down = !swallowed && keyboard.keys[i];
         if (down != Key_states[i].down)
         {
             Key_state_changes[tail].code = i & 0xFF;

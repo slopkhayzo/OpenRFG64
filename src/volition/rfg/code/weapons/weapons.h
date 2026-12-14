@@ -581,6 +581,9 @@ void weapons_test_penetrating_bullet(weapon_fire_info& fire_info, sorted_list<we
 void cancel_unequip_on_collide(weapon* wp); // 0x00BDD1B0 (:5178)
 void weapons_process_bullet_hit(human* attacker, const weapon_fire_info& fire_info, float damage); // 0x00BDD610 (:5504)
 void weapons_set_unlimited_ammo(bool unlimited_ammo); // 0x00BDA140 (:5589)
+bool weapons_get_unlimited_ammo(); // OpenRFG (debug menu)
+void weapons_set_unlimited_magazine_ammo(bool unlimited); // OpenRFG (debug menu): the player never reloads
+bool weapons_get_unlimited_magazine_ammo(); // OpenRFG (debug menu)
 float weapons_get_autoaim_radius(const human* hp); // 0x00BDD920 (:5596)
 unsigned int weapons_get_nano_fade_effect(); // 0x00BDA150 (:5628)
 int weapons_get_nano_material_effect(bool& invert_render); // 0x00BDA160 (:5633)

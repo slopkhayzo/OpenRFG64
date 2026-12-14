@@ -40,8 +40,11 @@ void mouse_generic_update_visibility()
 // 0x005692C0 (:75)
 void mouse_generic_update_front_thread()
 {
-    keen::input::setMouseRelativeInput(Keen_input_system, Mouse_using_relative_movement);
-    keen::input::setMouseCursorVisible(Keen_input_system, Mouse_visible, Mouse_using_relative_movement);
+    // OpenRFG: while the debug menu owns the mouse the cursor moves freely (no recentring), stays hidden (the menu
+    // draws its own) and clipped to the window.
+    const bool menu = mouse_input_swallowed();
+    keen::input::setMouseRelativeInput(Keen_input_system, menu ? false : Mouse_using_relative_movement);
+    keen::input::setMouseCursorVisible(Keen_input_system, Mouse_visible, menu ? true : Mouse_using_relative_movement);
 }
 
 // 0x005B88F0 (:84)
@@ -71,6 +74,17 @@ void mouse_generic_poll()
         Mouse_dx = 0;
         Mouse_dy = 0;
     }
+    // OpenRFG: the debug menu owns the mouse: the game sees no movement, wheel or buttons; the wheel goes to the menu,
+    // and the first polls after it lets go have no deltas either (the cursor moved freely meanwhile).
+    const bool menu = mouse_input_swallowed();
+    if (menu)
+    {
+        Mouse_menu_wheel += Mouse_dwheel;
+        Mouse_dx = 0;
+        Mouse_dy = 0;
+        Mouse_dwheel = 0;
+        Mouse_relative_delay_frames = 2;
+    }
     Mouse_wheel += Mouse_dwheel;
     Mouse_raw_x = (int)m.pos_x;
     Mouse_y = (int)m.pos_y;
@@ -82,7 +96,7 @@ void mouse_generic_poll()
     Mouse_x = Mouse_raw_x;
     for (unsigned int i = 0; i < 5; i++)
     {
-        mouse_mark_button(i, Cached_input_states[Current_cached_input_state].mouse.buttons[i]);
+        mouse_mark_button(i, !menu && Cached_input_states[Current_cached_input_state].mouse.buttons[i]);
     }
 }
 
