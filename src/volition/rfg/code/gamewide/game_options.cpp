@@ -31,6 +31,7 @@
 #include "volition/rfg/code/gamewide/game_options.h"
 
 int Ambient_range_pct = 100; // OpenRFG: ambient spawn/despawn range option, percent (ambient_spawn_manager.cpp)
+extern int Rl_sky_haze; // OpenRFG: the sky haze (rl_scene_renderer.cpp), kept in the ini below
 #include "volition/rfg/code/control/control_map.h"
 #include "volition/rfg/code/interface/option_menus/option_menu_system.h"
 
@@ -178,6 +179,8 @@ void game_options_ini_file_read_writer<0>::parse_display_settings(keen::FilePath
     lod.m_sun_shafts_enabled = keen::readIniFileBool(path, "graphics", "sun_shafts_enabled", lod.m_sun_shafts_enabled);
     lod.m_new_data.m_texture_reduction = (unsigned char)keen::readIniFileInt(path, "graphics", "texture_resolution", lod.m_new_data.m_texture_reduction);
     lod.m_new_data.m_anisotropic_filtering = (rl_anisotropic_filtering_lod)keen::readIniFileInt(path, "graphics", "anisotropic_filtering", lod.m_new_data.m_anisotropic_filtering);
+    // OpenRFG: the sky haze over the sky and the landmarks (rl_scene_renderer.cpp; 0 off, 1 on).
+    Rl_sky_haze = keen::readIniFileInt(path, "graphics", "sky_haze", Rl_sky_haze) != 0 ? 1 : 0;
     const int mode = keen::readIniFileInt(path, "graphics", "performance_mode", Game_performance_mode);
     // The modes of the PC build (game_options_enumerate_performance_modes, inlined): only GOPM_HIGH_PERFORMANCE. A
     // mode that is not in the list becomes the first one.
@@ -333,6 +336,7 @@ void game_options_load_ini_file_into_cache()
 #else // OPENRFG_AUDIO
 
 extern int Ambient_range_pct; // OpenRFG: defined in the non-audio half above (read from the ini there, written below)
+extern int Rl_sky_haze; // OpenRFG: rl_scene_renderer.cpp, written below
 
 #include "volition/rfg/code/gamewide/game_options.h"
 #include "volition/audio_lib/code/audiolib_api.h"
@@ -928,6 +932,7 @@ void game_options_ini_file_read_writer<1>::parse_display_settings(keen::FilePath
     keen::writeIniFileInt(path, "graphics", "texture_resolution", lod.m_new_data.m_texture_reduction);
     keen::writeIniFileInt(path, "graphics", "anisotropic_filtering", lod.m_new_data.m_anisotropic_filtering);
     keen::writeIniFileInt(path, "graphics", "performance_mode", Game_performance_mode);
+    keen::writeIniFileInt(path, "graphics", "sky_haze", Rl_sky_haze); // OpenRFG
     // The modes of the PC build (game_options_enumerate_performance_modes, inlined): only GOPM_HIGH_PERFORMANCE.
     Game_performance_mode = GOPM_HIGH_PERFORMANCE;
 }

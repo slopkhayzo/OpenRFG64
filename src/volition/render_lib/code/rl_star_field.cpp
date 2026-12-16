@@ -158,6 +158,10 @@ void rl_star_field::render(rl_renderer& renderer, rl_camera& camera)
     {
         m_star_texture_handle = bm_load("vfx_sun_01.tga", false);
     }
+    if (m_star_field_shader == 0xFFFFFFFF)
+    {
+        return;  // OpenRFG: no shader (initialize could not find it): nothing to draw with
+    }
     const rl_primitive_state old_state = renderer.get_macro_state();
     renderer.set_tint_color(rl_color_float(1.0f, 1.0f, 1.0f, 1.0f));
     matrix43 transform;
@@ -166,7 +170,12 @@ void rl_star_field::render(rl_renderer& renderer, rl_camera& camera)
     renderer.set_world_transform(transform);
     renderer.set_eye_orientation(camera.get_rotation());
     // Magic number: the stars sit one unit inside the far clip plane.
-    const float draw_distance = camera.get_far_clip() - 1.0f;
+    // OpenRFG: at most 474 m away, one unit inside the game's own far clip (475 m, rl_draw_distance). The billboards are
+    // 0.9 m across whatever their distance (rfg-skybox-stars' vertex shader), and their depth is the far plane's at any
+    // distance (it writes w as z), so the distance sets only their size on screen: with the Draw Distance option's far
+    // clip (up to 4000 m) a star covered a quarter of a pixel at 1080p and none were drawn.
+    const float far_clip_distance = camera.get_far_clip() - 1.0f;
+    const float draw_distance = far_clip_distance < 474.0f ? far_clip_distance : 474.0f;
     renderer.set_pixel_shader_constant(m_draw_distance_param.get_ref(), &draw_distance, 1);
     renderer.set_pixel_shader_constant(m_star_strength_param.get_ref(), &m_star_strength, 1);
     if (m_star_texture_handle != -1)
