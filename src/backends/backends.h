@@ -133,6 +133,14 @@ bool openrfg_backends_effective_keep_debris();
 // (keep_debris.cpp); off as soon as PhysX stops or is lost.
 bool openrfg_backends_keep_debris_now();
 
+// The PhysX mod's fly camera (rfgphys's [FlyCamera] in backends\rfgphys.ini: F10, roll, zoom), once rfgphys is
+// installed (PhysX chosen): available when it is on; flying now; request starts it (in single-player gameplay) or ends
+// it, at the end of the next frame. The debug menu's FREE CAMERA row flies it, in place of the game's slew camera,
+// when it is available.
+bool openrfg_backends_fly_camera_available();
+bool openrfg_backends_fly_camera_flying();
+void openrfg_backends_fly_camera_request(bool on);
+
 // Makes the settings run: stops what no longer runs, starts what does (a PhysX that failed or was lost starts again),
 // and logs the result. Nothing waits: the PhysX core releases PhysX on its own thread. Call only where no level is
 // loaded: the main menu (main_menu_enter, the options' Accept).

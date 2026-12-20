@@ -16,10 +16,13 @@
 #include "../seams.h"
 #include "core/log.h"
 #include "core/startup.h"
+#include "dev/fly_camera.h"
 #include "game/rfg.h"
 #include "hooks/hooks.h"
 #include "openrfg64_column.h"
 #include "physx/bridge.h"
+
+bool debug_menu_is_open(); // debug_menu.cpp: the fly camera holds still while the debug menu has the input
 
 namespace
 {
@@ -57,6 +60,7 @@ namespace
 bool openrfg_physx_install(bool launch)
 {
     hooks::set_binding({&seam_create, &openrfg_seams_enable, &openrfg_seam_call_site});
+    fly_camera::set_hold(&debug_menu_is_open);
     wchar_t exe[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring dir(exe, n);
@@ -81,4 +85,19 @@ void openrfg_physx_stop()
 int openrfg_physx_state()
 {
     return (int)pxbridge::state();
+}
+
+bool openrfg_physx_fly_camera_available()
+{
+    return fly_camera::available();
+}
+
+bool openrfg_physx_fly_camera_flying()
+{
+    return fly_camera::flying();
+}
+
+void openrfg_physx_fly_camera_request(bool on)
+{
+    fly_camera::request(on);
 }

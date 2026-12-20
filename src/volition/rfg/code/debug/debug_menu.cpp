@@ -1060,12 +1060,16 @@ enum dm_row_kind
     DM_ROW_NOTE,   // a line of grey text (hint), not selectable
 };
 
-// When a row shows: the original renderer's debug views are drawn over by the path tracer.
+// When a row shows: the original renderer's debug views are drawn over by the path tracer. The two FREE CAMERA rows:
+// the PhysX mod's fly camera when it is on (rfgphys's [FlyCamera] Enabled in backends\rfgphys.ini), else the game's
+// slew camera.
 enum dm_row_show
 {
     DM_SHOW_ALWAYS,
     DM_SHOW_ORIGINAL_RENDERER,
     DM_SHOW_PATH_TRACED,
+    DM_SHOW_NO_FLY_CAMERA,
+    DM_SHOW_FLY_CAMERA,
 };
 
 struct dm_row
@@ -1091,6 +1095,12 @@ static void dm_set_speed(int i) { Dm_speed_idx = i; GAME_TRACE("debug", "run spe
 static const char* dm_speed_name(int i) { return Dm_speed_names[i]; }
 static bool dm_get_freecam() { return Dm_freecam_request; }
 static void dm_set_freecam(bool on) { Dm_freecam_request = on; }
+static bool dm_get_flycam() { return openrfg_backends_fly_camera_flying(); }
+static void dm_set_flycam(bool on)
+{
+    openrfg_backends_fly_camera_request(on); // it starts once the menu is closed (it holds still while the menu is open)
+    GAME_TRACE("debug", "fly camera %s", on ? "ON" : "OFF");
+}
 static bool dm_get_tether() { return grav_tether_is_enabled(); }
 static void dm_set_tether(bool) { grav_tether_request_toggle(); }
 static int dm_get_tether_mode() { return grav_tether_chunk_mode() ? 1 : 0; }
@@ -1174,7 +1184,8 @@ static const dm_row Dm_main_rows[] = {
     {DM_ROW_HEADER, "PLAYER"},
     {DM_ROW_TOGGLE, "GOD MODE", "The player takes no damage.", dm_get_god, dm_set_god},
     {DM_ROW_CHOICE, "RUN SPEED", "Overrides the player's top running speed.", nullptr, nullptr, dm_get_speed, dm_set_speed, 5, dm_speed_name},
-    {DM_ROW_TOGGLE, "FREE CAMERA", "Mouse looks, WASD moves, E/Q up/down, Shift 5x. The body follows; off warps it home.", dm_get_freecam, dm_set_freecam},
+    {DM_ROW_TOGGLE, "FREE CAMERA", "Mouse looks, WASD moves, E/Q up/down, Shift 5x. The body follows; off warps it home.", dm_get_freecam, dm_set_freecam, nullptr, nullptr, 0, nullptr, nullptr, nullptr, DM_SHOW_NO_FLY_CAMERA},
+    {DM_ROW_TOGGLE, "FREE CAMERA", "F10 too. WASD, Space/Ctrl up/down, Q/E roll, wheel zooms, Shift/Alt. The player stays.", dm_get_flycam, dm_set_flycam, nullptr, nullptr, 0, nullptr, nullptr, nullptr, DM_SHOW_FLY_CAMERA},
     {DM_ROW_TOGGLE, "GRAVITY TETHER", "Turns the EDF pistol into the tether. Fire grabs, reload throws, zoom freezes.", dm_get_tether, dm_set_tether},
     {DM_ROW_CHOICE, "TETHER MODE", "Piece pulls single pieces out of buildings; chunk tears whole chunks off.", nullptr, nullptr, dm_get_tether_mode, dm_set_tether_mode, 2, dm_tether_mode_name},
     {DM_ROW_TOGGLE, "UNLIMITED AMMO", "Reserve ammo never runs out (the debug switch: not a cheat, saving stays allowed).", dm_get_unlimited_ammo, dm_set_unlimited_ammo},
@@ -1250,6 +1261,7 @@ static void dm_build_pages()
     }
     Dm_pages_built = true;
     const bool path_traced = openrfg_backends_effective_renderer() == OPENRFG_RENDERER_PATH_TRACED;
+    const bool fly_camera = openrfg_backends_fly_camera_available();
     const dm_row* sources[2] = {Dm_main_rows, Dm_render_rows};
     const int counts[2] = {(int)(sizeof(Dm_main_rows) / sizeof(Dm_main_rows[0])), (int)(sizeof(Dm_render_rows) / sizeof(Dm_render_rows[0]))};
     for (int p = 0; p < 2; p++)
@@ -1258,7 +1270,8 @@ static void dm_build_pages()
         for (int i = 0; i < counts[p] && n < 64; i++)
         {
             const dm_row& r = sources[p][i];
-            if ((r.show == DM_SHOW_ORIGINAL_RENDERER && path_traced) || (r.show == DM_SHOW_PATH_TRACED && !path_traced))
+            if ((r.show == DM_SHOW_ORIGINAL_RENDERER && path_traced) || (r.show == DM_SHOW_PATH_TRACED && !path_traced) ||
+                (r.show == DM_SHOW_NO_FLY_CAMERA && fly_camera) || (r.show == DM_SHOW_FLY_CAMERA && !fly_camera))
             {
                 continue;
             }

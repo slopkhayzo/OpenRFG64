@@ -23,3 +23,10 @@ enum
     OPENRFG_PHYSX_STOPPING = 5,
 };
 int openrfg_physx_state();
+
+// rfgphys's fly camera (dev/fly_camera.h), after the install: available when [FlyCamera] Enabled is on; flying now;
+// request starts it (in single-player gameplay) or ends it at the end of the next frame. It holds still while the
+// debug menu is open (the menu has the keyboard and the mouse).
+bool openrfg_physx_fly_camera_available();
+bool openrfg_physx_fly_camera_flying();
+void openrfg_physx_fly_camera_request(bool on);

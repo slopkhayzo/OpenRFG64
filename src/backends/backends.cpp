@@ -426,6 +426,36 @@ bool openrfg_backends_effective_keep_debris()
     return openrfg_backends_effective_physics() == OPENRFG_PHYSICS_PHYSX && openrfg_backends_keep_debris_resolved(g_settings.keep_debris);
 }
 
+bool openrfg_backends_fly_camera_available()
+{
+#if defined(OPENRFG_BACKEND_PHYSX)
+    return physx_installed() && openrfg_physx_fly_camera_available();
+#else
+    return false;
+#endif
+}
+
+bool openrfg_backends_fly_camera_flying()
+{
+#if defined(OPENRFG_BACKEND_PHYSX)
+    return physx_installed() && openrfg_physx_fly_camera_flying();
+#else
+    return false;
+#endif
+}
+
+void openrfg_backends_fly_camera_request(bool on)
+{
+#if defined(OPENRFG_BACKEND_PHYSX)
+    if (physx_installed())
+    {
+        openrfg_physx_fly_camera_request(on);
+    }
+#else
+    (void)on;
+#endif
+}
+
 void openrfg_backends_start_early()
 {
     if (!openrfg_backends_enabled())
