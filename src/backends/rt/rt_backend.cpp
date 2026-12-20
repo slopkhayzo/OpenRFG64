@@ -43,7 +43,13 @@ namespace
     void (*g_set_frame_generation)(int) = nullptr; // (nor one without frame generation)
     void (*g_add_emitter)(const float*, const float*, float, float, const void*) = nullptr; // (nor one without emitters)
     void (*g_add_emitter_textured)(const float*, const float*, float, float, const void*, int) = nullptr; // (nor an older one)
+    // its fly camera (nor an older plugin)
+    int (*g_fly_camera_available)() = nullptr;
+    int (*g_fly_camera_flying)() = nullptr;
+    void (*g_fly_camera_request)(int) = nullptr;
 }
+
+bool debug_menu_is_open(); // debug_menu.cpp: the debug menu has the keyboard and the mouse
 
 // The particle renderer's sink for the particles that give light (rl_particle_renderer.cpp): rfgrt's
 // rfgrt_screen_quads once the plugin says it takes them (GI.ScreenLight with a GI that traces).
@@ -83,6 +89,15 @@ bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
     }
     const rfgrt_binding binding = {&seam_attach, &openrfg_seams_enable, &openrfg_seam_call_site};
     set_binding(&binding);
+    // the fly camera ([FlyCamera] in backends\rfgrt\rfgrt.ini): the debug menu's FREE CAMERA row flies it, and while the
+    // menu is open the menu gets the input and the view holds still
+    if (const auto set_hold = reinterpret_cast<void (*)(bool (*)())>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_fly_camera_set_hold"))))
+    {
+        set_hold(&debug_menu_is_open);
+        g_fly_camera_available = reinterpret_cast<int (*)()>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_fly_camera_available")));
+        g_fly_camera_flying = reinterpret_cast<int (*)()>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_fly_camera_flying")));
+        g_fly_camera_request = reinterpret_cast<void (*)(int)>(reinterpret_cast<void*>(GetProcAddress(module, "rfgrt_fly_camera_request")));
+    }
     g_set_active(on ? 1 : 0); // before its start: it switches, and starts on or off
     openrfg_rt_set_dlss_mode(dlss_mode);
     openrfg_rt_set_frame_generation(frame_generation);
@@ -109,6 +124,25 @@ bool openrfg_rt_start(bool on, int dlss_mode, bool frame_generation)
         Rl_sky_haze_skip = sky_hazed;
     }
     return state() == 2;
+}
+
+bool openrfg_rt_fly_camera_available()
+{
+    return g_fly_camera_available != nullptr && g_fly_camera_flying != nullptr && g_fly_camera_request != nullptr &&
+           g_fly_camera_available() != 0;
+}
+
+bool openrfg_rt_fly_camera_flying()
+{
+    return openrfg_rt_fly_camera_available() && g_fly_camera_flying() != 0;
+}
+
+void openrfg_rt_fly_camera_request(bool on)
+{
+    if (openrfg_rt_fly_camera_available())
+    {
+        g_fly_camera_request(on ? 1 : 0);
+    }
 }
 
 bool openrfg_rt_set_active(bool on)

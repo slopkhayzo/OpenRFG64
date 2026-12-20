@@ -426,34 +426,69 @@ bool openrfg_backends_effective_keep_debris()
     return openrfg_backends_effective_physics() == OPENRFG_PHYSICS_PHYSX && openrfg_backends_keep_debris_resolved(g_settings.keep_debris);
 }
 
+namespace
+{
+    // The fly camera the debug menu flies: the path tracer's (loaded whenever the machine can path trace, with path
+    // tracing on or off), else rfgphys's once it is installed (PhysX chosen; off in VOM's rfgphys.ini). 0 none, 1 the path
+    // tracer's, 2 rfgphys's.
+    int fly_camera_owner()
+    {
+#if defined(OPENRFG_BACKEND_RT)
+        if (g_rt_loaded && openrfg_rt_fly_camera_available())
+        {
+            return 1;
+        }
+#endif
+#if defined(OPENRFG_BACKEND_PHYSX)
+        if (physx_installed() && openrfg_physx_fly_camera_available())
+        {
+            return 2;
+        }
+#endif
+        return 0;
+    }
+}
+
 bool openrfg_backends_fly_camera_available()
 {
-#if defined(OPENRFG_BACKEND_PHYSX)
-    return physx_installed() && openrfg_physx_fly_camera_available();
-#else
-    return false;
-#endif
+    return fly_camera_owner() != 0;
 }
 
 bool openrfg_backends_fly_camera_flying()
 {
-#if defined(OPENRFG_BACKEND_PHYSX)
-    return physx_installed() && openrfg_physx_fly_camera_flying();
-#else
-    return false;
+    switch (fly_camera_owner())
+    {
+#if defined(OPENRFG_BACKEND_RT)
+    case 1:
+        return openrfg_rt_fly_camera_flying();
 #endif
+#if defined(OPENRFG_BACKEND_PHYSX)
+    case 2:
+        return openrfg_physx_fly_camera_flying();
+#endif
+    default:
+        return false;
+    }
 }
 
 void openrfg_backends_fly_camera_request(bool on)
 {
-#if defined(OPENRFG_BACKEND_PHYSX)
-    if (physx_installed())
+    switch (fly_camera_owner())
     {
-        openrfg_physx_fly_camera_request(on);
-    }
-#else
-    (void)on;
+#if defined(OPENRFG_BACKEND_RT)
+    case 1:
+        openrfg_rt_fly_camera_request(on);
+        break;
 #endif
+#if defined(OPENRFG_BACKEND_PHYSX)
+    case 2:
+        openrfg_physx_fly_camera_request(on);
+        break;
+#endif
+    default:
+        (void)on;
+        break;
+    }
 }
 
 void openrfg_backends_start_early()

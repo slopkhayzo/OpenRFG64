@@ -16,6 +16,12 @@ bool openrfg_rt_set_active(bool on);
 void openrfg_rt_set_dlss_mode(int mode);
 // DLSS Frame Generation on or off, anywhere: from the next present (the plugin's presenter).
 void openrfg_rt_set_frame_generation(bool on);
+// The path tracer's fly camera ([FlyCamera] in backends\rfgrt\rfgrt.ini: F10, roll, zoom; it flies with path tracing on
+// or off), after the start: available when it is on; flying now; request starts it (in single-player gameplay) or ends
+// it, at the end of the next frame. While the debug menu is open, its view holds still and the menu gets the input.
+bool openrfg_rt_fly_camera_available();
+bool openrfg_rt_fly_camera_flying();
+void openrfg_rt_fly_camera_request(bool on);
 // OpenRFG64: a glowing thing lights the rays this frame (backends.h openrfg_backends_add_emitter); nothing with a plugin
 // without emitters.
 void openrfg_rt_add_emitter(const float position[3], const float color[3], float radius, float range, const void* key, int bitmap = -1);

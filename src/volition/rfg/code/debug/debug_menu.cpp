@@ -1061,8 +1061,8 @@ enum dm_row_kind
 };
 
 // When a row shows: the original renderer's debug views are drawn over by the path tracer. The two FREE CAMERA rows:
-// the PhysX mod's fly camera when it is on (rfgphys's [FlyCamera] Enabled in backends\rfgphys.ini), else the game's
-// slew camera.
+// the fly camera when one is on (the path tracer's, [FlyCamera] Enabled in backends\rfgrt\rfgrt.ini; else the PhysX
+// mod's, in backends\rfgphys.ini, off: backends.h openrfg_backends_fly_camera_available), else the game's slew camera.
 enum dm_row_show
 {
     DM_SHOW_ALWAYS,
