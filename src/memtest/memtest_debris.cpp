@@ -102,6 +102,7 @@ namespace
             return;
         }
         Settings_read = true;
+        memtest_package_settings(); // OpenRFG.exe on its own: rfgphys.ini's keep debris, as the run script sets it
         Keep = env_int("OPENRFG_EXPERIMENT_KEEPDEBRIS", 0) != 0;
         const int reserve = env_int("OPENRFG_EXPERIMENT_ZONERESERVE", 1200);
         Zone_reserve = reserve < 200 ? 200 : reserve > 5000 ? 5000 : reserve;

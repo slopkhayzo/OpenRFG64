@@ -1,5 +1,6 @@
 // Debug aid for the 64-bit port (new code, not recovered): writes openrfg_crash.txt (next to where the program was
-// started) with the function, file and line of the first access violations, including ones before WinMain.
+// started; memtest's package: in OpenRFG64\logs) with the function, file and line of the first access violations,
+// including ones before WinMain.
 #include <windows.h>
 #include <dbghelp.h>
 #include <stdio.h>
@@ -16,6 +17,31 @@
 namespace
 {
     volatile LONG Crash_count = 0;
+
+    // The file's path: in the working folder, or in OpenRFG64\logs when the program is memtest's package (an OpenRFG64
+    // folder next to it: started on its own, from the game's folder; memtest.cpp).
+    char Crash_path[MAX_PATH] = "openrfg_crash.txt";
+
+    void crash_path_setup()
+    {
+        char path[MAX_PATH];
+        const DWORD n = GetModuleFileNameA(nullptr, path, sizeof(path));
+        char* slash = n > 0 && n < sizeof(path) ? strrchr(path, '\\') : nullptr;
+        if (slash == nullptr || strcpy_s(slash, sizeof(path) - (size_t)(slash - path), "\\OpenRFG64") != 0)
+        {
+            return;
+        }
+        const DWORD attributes = GetFileAttributesA(path);
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || strcat_s(path, "\\logs") != 0)
+        {
+            return;
+        }
+        CreateDirectoryA(path, nullptr);
+        if (strcat_s(path, "\\openrfg_crash.txt") == 0)
+        {
+            strcpy_s(Crash_path, path);
+        }
+    }
 
     void put(HANDLE file, const char* text)
     {
@@ -36,7 +62,7 @@ namespace
 
     void report(EXCEPTION_POINTERS* info, const char* title)
     {
-        HANDLE file = CreateFileA("openrfg_crash.txt", FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        HANDLE file = CreateFileA(Crash_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file == INVALID_HANDLE_VALUE)
         {
             return;
@@ -179,7 +205,7 @@ namespace
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
-    void logline(const char* t){ HANDLE f=CreateFileA("openrfg_crash.txt",FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr); if(f!=INVALID_HANDLE_VALUE){put(f,t);put(f,"\r\n");CloseHandle(f);} }
+    void logline(const char* t){ HANDLE f=CreateFileA(Crash_path,FILE_APPEND_DATA,FILE_SHARE_READ,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr); if(f!=INVALID_HANDLE_VALUE){put(f,t);put(f,"\r\n");CloseHandle(f);} }
     LONG WINAPI late_filter(EXCEPTION_POINTERS* i){ report(i,"UNHANDLED"); return EXCEPTION_CONTINUE_SEARCH; }
     // memtest (OpenRFG64-memtest): the stack of an abort, a terminate or a pure virtual call, through report() with the
     // calling thread's own context (an in-game load test ended in abort() with nothing else logged, 2026-11-23).
@@ -203,7 +229,8 @@ namespace
     {
         early_crash_setup()
         {
-            DeleteFileA("openrfg_crash.txt"); // each run starts a fresh file
+            crash_path_setup();
+            DeleteFileA(Crash_path); // each run starts a fresh file
             AddVectoredExceptionHandler(1, early_crash_handler);
             SetUnhandledExceptionFilter(late_filter);
             signal(SIGABRT, abort_handler);
@@ -234,7 +261,7 @@ void openrfg_trace_here()
 
 void openrfg_log(const char* text)
 {
-    HANDLE file = CreateFileA("openrfg_crash.txt", FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE file = CreateFileA(Crash_path, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file != INVALID_HANDLE_VALUE)
     {
         put(file, text);

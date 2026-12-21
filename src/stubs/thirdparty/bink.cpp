@@ -72,13 +72,40 @@ unsigned int Pending_num_tracks;
 unsigned long long Pending_io_size;
 volatile long Log_count;
 
+// bink_proxy.log: in the working folder, added to; memtest's package (an OpenRFG64 folder next to the program, started on
+// its own from the game's folder) writes it afresh into OpenRFG64\logs instead.
+const char* bink_log_path(bool* fresh)
+{
+    static char path[MAX_PATH] = "bink_proxy.log";
+    static bool package = [] {
+        char dir[MAX_PATH];
+        const DWORD n = GetModuleFileNameA(nullptr, dir, sizeof(dir));
+        char* slash = n > 0 && n < sizeof(dir) ? strrchr(dir, '\\') : nullptr;
+        if (slash == nullptr || strcpy_s(slash, sizeof(dir) - (size_t)(slash - dir), "\\OpenRFG64\\logs") != 0)
+        {
+            return false;
+        }
+        const DWORD attributes = GetFileAttributesA(dir);
+        if (attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0)
+        {
+            return false;
+        }
+        return _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\bink_proxy.log", dir) > 0;
+    }();
+    static volatile long opened = 0;
+    *fresh = package && _InterlockedExchange(&opened, 1) == 0;
+    return path;
+}
+
 void bink_log(const char* fmt, ...)
 {
     if (_InterlockedIncrement(&Log_count) > 400)
     {
         return;
     }
-    FILE* f = fopen("bink_proxy.log", "a");
+    bool fresh = false;
+    const char* path = bink_log_path(&fresh);
+    FILE* f = fopen(path, fresh ? "w" : "a");
     if (f == nullptr)
     {
         return;

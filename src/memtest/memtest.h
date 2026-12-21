@@ -15,6 +15,10 @@
 //   --plugins DIR         every *.asi in DIR is loaded at the start of WinMain (x64 plugins: rfgrt, rfgphys)
 //   --memtest-dir DIR     where the census goes (default: OPENRFG_RUN_DIR, else the working directory)
 //   --exit-after S        end the process S seconds after a Wrecking Crew match has started (unattended runs)
+// The package (OpenRFG.exe in the game's folder with an OpenRFG64 folder beside it, started on its own): without those
+// options, the plugins of OpenRFG64\plugins, the census in OpenRFG64\logs, no Steam (--no-steam), rfgphys's keep
+// debris from OpenRFG64\plugins\rfgphys.ini's [Experiment] (as the run script sets OPENRFG_EXPERIMENT_*), and the saves
+// in <roaming app data>\OpenRFG\save, which starts as a copy of the GOG Galaxy saves when it has none (only read).
 // Environment: OPENRFG_CONFIG_INI (config.ini path), OPENRFG_MEMTEST_INTERVALMS (census period, default 1000),
 // OPENRFG_MEMTEST_<budget> overrides (memtest_budget), OPENRFG_MEMTEST_WCREPEAT / WCROUNDS (--wc's match N more times,
 // each round S seconds, default 60, then back to the main menu: what a level's unload gives back).
@@ -55,6 +59,7 @@ void memtest_level_alloc_failed(const void* manager, unsigned int size, const ch
 
 // ---- settings
 const char* memtest_config_ini_path();                                 // OPENRFG_CONFIG_INI, or nullptr
+void memtest_package_settings();                                       // the package's keep debris, before it is read
 // A budget override: OPENRFG_MEMTEST_<NAME> (bytes, or with a K/M/G suffix), else the default.
 uint64_t memtest_budget(const char* name, uint64_t default_bytes);
 

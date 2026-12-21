@@ -31,6 +31,7 @@
 #include "keen/base/tlsfmemoryallocator.hpp"
 #include "keen/base/zonememoryallocator.hpp"
 #include "keen/base/mutex.hpp"
+#include "keen/base/nativefile.hpp" // the package's saves: the save system's folder lookup
 #include "library/modules/thirdparty/tlsf/tlsf.h" // the audio bank walk
 
 #include <windows.h>
@@ -48,6 +49,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #pragma comment(lib, "psapi.lib")
 
@@ -59,6 +61,8 @@ namespace keen
         bool memtestLayoutBlock(unsigned int index, const void** pStart, unsigned long long* size, const char** pName);
     }
 }
+
+extern bool g_openrfgUseSteam; // application.cpp, deviation 1: the package runs without Steam
 
 namespace
 {
@@ -88,6 +92,224 @@ namespace
         }
     };
     options_setup Options_setup;
+
+    // ---- the package: OpenRFG.exe in the game's folder, started on its own (OpenRFG64\README.txt)
+    // An OpenRFG64 folder next to the program makes it a package, which finds by itself what the run script passes:
+    // the plugins of OpenRFG64\plugins (--plugins), the census files in OpenRFG64\logs (--memtest-dir), no Steam
+    // (--no-steam), rfgphys's keep debris from OpenRFG64\plugins\rfgphys.ini (the run script's -KeepDebris), and the
+    // saves in the save system's default folder (<roaming app data>\OpenRFG\save), which starts as a copy of the GOG
+    // Galaxy saves when it has none (those are only read). An option or variable given still wins.
+    char Package_dir[MAX_PATH];  // <exe dir>\OpenRFG64; empty: not a package
+    bool Package_checked = false;
+    bool Package_env_done = false;
+    char Package_plugins[MAX_PATH];
+    char Package_logs[MAX_PATH];
+    char Package_debris[256];    // what package_env found, for the events log
+
+    // Called during static initialization too (memtest_debris.cpp's settings size a pool there): kernel32 only.
+    bool package_detect()
+    {
+        if (!Package_checked)
+        {
+            Package_checked = true;
+            char dir[MAX_PATH];
+            const DWORD n = GetModuleFileNameA(nullptr, dir, sizeof(dir));
+            char* slash = n > 0 && n < sizeof(dir) ? strrchr(dir, '\\') : nullptr;
+            if (slash != nullptr && strcpy_s(slash, sizeof(dir) - (size_t)(slash - dir), "\\OpenRFG64") == 0)
+            {
+                const DWORD attributes = GetFileAttributesA(dir);
+                if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+                {
+                    strcpy_s(Package_dir, dir);
+                }
+            }
+        }
+        return Package_dir[0] != '\0';
+    }
+
+    // An rfgphys setting as the plugin reads it: RFGPHYS_<SECTION>_<KEY>, else its rfgphys.ini, else the default.
+    int package_rfgphys_int(const char* ini, const char* section, const char* key, int fallback)
+    {
+        char name[96];
+        _snprintf_s(name, sizeof(name), _TRUNCATE, "RFGPHYS_%s_%s", section, key);
+        _strupr_s(name);
+        char value[32];
+        const DWORD n = GetEnvironmentVariableA(name, value, sizeof(value));
+        if (n > 0 && n < sizeof(value))
+        {
+            return atoi(value);
+        }
+        return (int)GetPrivateProfileIntA(section, key, fallback, ini);
+    }
+
+    // The package's keep debris, as the run script sets it: rfgphys's [Experiment] values to OPENRFG_EXPERIMENT_<KEY>
+    // (memtest_debris.cpp), those not set already. Only with rfgphys.asi in the plugins and on ([General] Enabled).
+    void package_env()
+    {
+        if (Package_env_done || !package_detect())
+        {
+            return;
+        }
+        Package_env_done = true;
+        char asi[MAX_PATH];
+        char ini[MAX_PATH];
+        _snprintf_s(asi, sizeof(asi), _TRUNCATE, "%s\\plugins\\rfgphys.asi", Package_dir);
+        _snprintf_s(ini, sizeof(ini), _TRUNCATE, "%s\\plugins\\rfgphys.ini", Package_dir);
+        if (GetFileAttributesA(asi) == INVALID_FILE_ATTRIBUTES)
+        {
+            strcpy_s(Package_debris, "off (no rfgphys.asi in the plugins)");
+            return;
+        }
+        if (package_rfgphys_int(ini, "General", "Enabled", 1) == 0)
+        {
+            strcpy_s(Package_debris, "off (rfgphys is off: [General] Enabled=0)");
+            return;
+        }
+        // The run script's values where rfgphys.ini has none, but KeepDebris: without it, the game's debris.
+        const struct
+        {
+            const char* key;
+            int fallback;
+        } keys[] = { { "KeepDebris", 0 }, { "DebrisPool", 32768 }, { "RenderInstances", 65000 }, { "ZoneReserve", 1200 }, { "BatchedCap", 131072 }, { "UnbatchedCap", 16384 } };
+        size_t used = 0;
+        for (const auto& k : keys)
+        {
+            char name[64];
+            _snprintf_s(name, sizeof(name), _TRUNCATE, "OPENRFG_EXPERIMENT_%s", k.key);
+            _strupr_s(name);
+            char value[32];
+            const DWORD n = GetEnvironmentVariableA(name, value, sizeof(value));
+            if (n == 0)
+            {
+                _snprintf_s(value, sizeof(value), _TRUNCATE, "%d", package_rfgphys_int(ini, "Experiment", k.key, k.fallback));
+                SetEnvironmentVariableA(name, value);
+            }
+            else if (n >= sizeof(value))
+            {
+                strcpy_s(value, "(set)");
+            }
+            const int w = _snprintf_s(Package_debris + used, sizeof(Package_debris) - used, _TRUNCATE, "%s%s=%s%s", used != 0 ? ", " : "", k.key, value, n != 0 ? " (set already)" : "");
+            used = w > 0 ? used + (size_t)w : sizeof(Package_debris) - 1;
+        }
+    }
+
+    // A keen_savegame_<format>_<id>.sav in the folder (the save system's names; not its .bak and .tmp files).
+    bool package_is_save(const wchar_t* name)
+    {
+        const size_t length = wcslen(name);
+        return _wcsnicmp(name, L"keen_savegame_", 14) == 0 && length > 18 && _wcsicmp(name + length - 4, L".sav") == 0;
+    }
+
+    int package_count_saves(const wchar_t* dir)
+    {
+        wchar_t pattern[MAX_PATH];
+        _snwprintf_s(pattern, MAX_PATH, _TRUNCATE, L"%s\\keen_savegame_*", dir);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        int count = 0;
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            do
+            {
+                count += (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 && package_is_save(fd.cFileName) ? 1 : 0;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        return count;
+    }
+
+    const char* package_utf8(const wchar_t* text, char* out, int capacity)
+    {
+        if (WideCharToMultiByte(CP_UTF8, 0, text, -1, out, capacity, nullptr, nullptr) == 0)
+        {
+            strcpy_s(out, (size_t)capacity, "?");
+        }
+        return out;
+    }
+
+    // The package's saves (no --save-dir): the save system's default folder, the same lookup as
+    // savedataprovider_win32_native.cpp's. Without a save there, the GOG Galaxy saves of the game are copied in (the GOG
+    // release keeps them in its folder of Galaxy's); those files are only read.
+    void package_saves()
+    {
+        for (int i = 1; i < __argc; i++)
+        {
+            if (strcmp(__argv[i], "--save-dir") == 0)
+            {
+                memtest_event("package saves: the folder of --save-dir");
+                return;
+            }
+        }
+        char roaming[MAX_PATH];
+        wchar_t saves[MAX_PATH];
+        if (!keen::getKnownWindowsFolder(roaming, sizeof(roaming), keen::KnownWindowsFolderId_RoamingAppData) || MultiByteToWideChar(CP_UTF8, 0, roaming, -1, saves, MAX_PATH) == 0)
+        {
+            memtest_event("package saves: no application data folder (the game saves nothing either)");
+            return;
+        }
+        wcscat_s(saves, L"\\OpenRFG");
+        CreateDirectoryW(saves, nullptr);
+        wcscat_s(saves, L"\\save");
+        CreateDirectoryW(saves, nullptr);
+        char saves_text[MAX_PATH * 3];
+        package_utf8(saves, saves_text, sizeof(saves_text));
+        const int existing = package_count_saves(saves);
+        if (existing > 0)
+        {
+            memtest_event("package saves: %s (%d save file%s)", saves_text, existing, existing == 1 ? "" : "s");
+            return;
+        }
+        wchar_t local[MAX_PATH];
+        const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH)
+        {
+            memtest_event("package saves: %s has no save, and there is no LOCALAPPDATA for GOG Galaxy's: a new game", saves_text);
+            return;
+        }
+        wchar_t gog[MAX_PATH];
+        // Magic number: GOG Galaxy's id of the game (Red Faction Guerrilla Re-Mars-tered).
+        _snwprintf_s(gog, MAX_PATH, _TRUNCATE, L"%s\\GOG.com\\Galaxy\\Applications\\51153410217180642\\Storage\\Shared\\Files\\autocloud\\save", local);
+        char gog_text[MAX_PATH * 3];
+        package_utf8(gog, gog_text, sizeof(gog_text));
+        wchar_t pattern[MAX_PATH];
+        _snwprintf_s(pattern, MAX_PATH, _TRUNCATE, L"%s\\keen_savegame_*", gog);
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE)
+        {
+            memtest_event("package saves: %s has no save, and neither has GOG Galaxy's %s: a new game", saves_text, gog_text);
+            return;
+        }
+        int copied = 0;
+        do
+        {
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 || !package_is_save(fd.cFileName))
+            {
+                continue;
+            }
+            wchar_t from[MAX_PATH];
+            wchar_t to[MAX_PATH];
+            _snwprintf_s(from, MAX_PATH, _TRUNCATE, L"%s\\%s", gog, fd.cFileName);
+            _snwprintf_s(to, MAX_PATH, _TRUNCATE, L"%s\\%s", saves, fd.cFileName);
+            char name[MAX_PATH * 3];
+            package_utf8(fd.cFileName, name, sizeof(name));
+            if (!CopyFileW(from, to, TRUE))
+            {
+                memtest_event("package saves: %s not copied (error %lu)", name, GetLastError());
+                continue;
+            }
+            // The copy is the game's to write (a GOG file may be read only).
+            const DWORD attributes = GetFileAttributesW(to);
+            if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0)
+            {
+                SetFileAttributesW(to, attributes & ~FILE_ATTRIBUTE_READONLY);
+            }
+            memtest_event("package saves: %s copied (%llu bytes)", name, ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow);
+            copied++;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+        memtest_event("package saves: %s had no save: %d save file%s copied in from GOG Galaxy's %s (only read)", saves_text, copied, copied == 1 ? "" : "s", gog_text);
+    }
 
     // ---- output
     char Out_dir[MAX_PATH] = ".";
@@ -2148,11 +2370,30 @@ void memtest_init()
     Image_lo = (uintptr_t)base;
     Image_hi = Image_lo + nt->OptionalHeader.SizeOfImage;
 
+    // The package (OpenRFG.exe on its own): its plugins, its logs folder and no Steam. Its keep debris is set already
+    // when static initialization read the debris settings.
+    if (package_detect())
+    {
+        package_env();
+        if (Plugins_dir == nullptr)
+        {
+            _snprintf_s(Package_plugins, sizeof(Package_plugins), _TRUNCATE, "%s\\plugins", Package_dir);
+            Plugins_dir = Package_plugins;
+        }
+        // Deviation 1 (application.cpp): the package has no Steam; with it, the original start-up ends the game.
+        g_openrfgUseSteam = false;
+    }
     const char* dir = Out_dir_arg;
     char env_dir[MAX_PATH];
     if (dir == nullptr && GetEnvironmentVariableA("OPENRFG_RUN_DIR", env_dir, sizeof(env_dir)) > 0)
     {
         dir = env_dir;
+    }
+    if (dir == nullptr && Package_dir[0] != '\0')
+    {
+        _snprintf_s(Package_logs, sizeof(Package_logs), _TRUNCATE, "%s\\logs", Package_dir);
+        CreateDirectoryA(Package_logs, nullptr);
+        dir = Package_logs;
     }
     if (dir != nullptr)
     {
@@ -2194,6 +2435,11 @@ void memtest_init()
 #endif
                   __DATE__, __TIME__, Interval_ms, Out_dir);
     memtest_event("memtest: command line: %s", GetCommandLineA());
+    if (Package_dir[0] != '\0')
+    {
+        memtest_event("package: %s: plugins in %s, no Steam, keep debris %s", Package_dir, Plugins_dir != nullptr ? Plugins_dir : "(none)", Package_debris);
+        package_saves();
+    }
     if (const char* ini = memtest_config_ini_path())
     {
         memtest_event("memtest: config.ini redirected to %s", ini);
@@ -2223,6 +2469,12 @@ void memtest_init()
         write_summary("the game ended");
         memtest_event("memtest: the game ended at frame %u", Frame);
     });
+}
+
+// memtest_debris.cpp, before it reads its settings (the first time during static initialization).
+void memtest_package_settings()
+{
+    package_env();
 }
 
 void memtest_frame()
